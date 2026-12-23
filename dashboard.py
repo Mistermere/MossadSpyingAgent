@@ -1,90 +1,459 @@
-import customtkinter as ctk
-import sqlite3
+import csv
+import math
 import os
+import sqlite3
+import time
 from datetime import datetime, timedelta
+from itertools import accumulate
+from tkinter import filedialog, messagebox
+
+import customtkinter as ctk
+from PIL import Image, ImageDraw, ImageFont, ImageTk
+
+try:
+    import winsound
+except ImportError:  # not on Windows
+    winsound = None
 
 # --- SETUP ---
 ctk.set_appearance_mode("dark")
 ctk.set_default_color_theme("dark-blue")
 
-# --- DATABASE PATH ---
 DB_PATH = os.path.join(os.path.expanduser("~"), "tabwise_usage.db")
+BROWSERS = ["brave.exe", "chrome.exe", "msedge.exe", "firefox.exe"]
+
+# --- THEME ---
+BG = "#0c0c11"
+SIDEBAR = "#111116"
+PANEL = "#13131a"
+BORDER = "#23232d"
+TRACK = "#2a2a36"
+MUTED = "#6b7280"
+SOFT = "#9ca3af"
+ACCENT = "#a855f7"
+PINK = "#ec4899"
+GREEN = "#34d399"
+RED = "#f87171"
+HL_BG = "#1a1433"      # highlighted card background
+HL_BORDER = "#3b2a73"  # highlighted card border
+NAV_ACTIVE = "#2a1a5e"
+TILE_BG = "#1c1830"
+HOVER_HINT = "Hover over a dot to see details"
+SEG_COLORS = ["#7c3aed", "#a78bfa", "#c084fc", "#8b8ba7", "#ec4899"]
+
+CREATE_SQL = '''
+    CREATE TABLE IF NOT EXISTS app_usage (
+        app_name TEXT, window_title TEXT, start_time TEXT, duration_seconds INTEGER
+    )
+'''
+
+
+TASKS_SQL = '''
+    CREATE TABLE IF NOT EXISTS tasks (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, repeat_daily INTEGER, created TEXT
+    )
+'''
+TASK_LOG_SQL = '''
+    CREATE TABLE IF NOT EXISTS task_log (
+        task_id INTEGER, day TEXT, PRIMARY KEY (task_id, day)
+    )
+'''
+SCHEMA = (CREATE_SQL, TASKS_SQL, TASK_LOG_SQL)
+
 
 # --- DATABASE FUNCTIONS ---
-def get_total_time():
+def run_query(sql, params=()):
+    """Run a query, creating the tables first so the dashboard works even before the tracker has."""
     conn = sqlite3.connect(DB_PATH)
-    cursor = conn.cursor()
-    cursor.execute("SELECT SUM(duration_seconds) FROM app_usage")
-    total = cursor.fetchone()[0] or 0
-    conn.close()
-    return total
+    try:
+        for stmt in SCHEMA:
+            conn.execute(stmt)
+        return conn.execute(sql, params).fetchall()
+    finally:
+        conn.close()
 
-def get_today_time():
-    conn = sqlite3.connect(DB_PATH)
-    cursor = conn.cursor()
-    # Gets time only for today's date (resets at midnight)
-    cursor.execute("SELECT SUM(duration_seconds) FROM app_usage WHERE substr(start_time, 1, 10) = date('now')")
-    total = cursor.fetchone()[0] or 0
-    conn.close()
-    return total
 
-def get_weekly_time():
+def db_write(sql, params=()):
     conn = sqlite3.connect(DB_PATH)
-    cursor = conn.cursor()
-    # Gets time for the last 7 days
-    cursor.execute("SELECT SUM(duration_seconds) FROM app_usage WHERE substr(start_time, 1, 10) >= date('now', '-7 days')")
-    total = cursor.fetchone()[0] or 0
-    conn.close()
-    return total
+    try:
+        for stmt in SCHEMA:
+            conn.execute(stmt)
+        cur = conn.execute(sql, params)
+        conn.commit()
+        return cur.lastrowid
+    finally:
+        conn.close()
 
-def get_monthly_time():
-    conn = sqlite3.connect(DB_PATH)
-    cursor = conn.cursor()
-    # Gets time for the current calendar month
-    cursor.execute("SELECT SUM(duration_seconds) FROM app_usage WHERE substr(start_time, 1, 7) = strftime('%Y-%m', 'now')")
-    total = cursor.fetchone()[0] or 0
-    conn.close()
-    return total
-
-def get_top_apps():
-    conn = sqlite3.connect(DB_PATH)
-    cursor = conn.cursor()
-    cursor.execute('''
-        SELECT window_title, SUM(duration_seconds) as total_seconds 
-        FROM app_usage 
-        GROUP BY window_title 
-        ORDER BY total_seconds DESC
-        LIMIT 6
-    ''')
-    rows = cursor.fetchall()
-    conn.close()
-    return rows
 
 def get_daily_time():
-    conn = sqlite3.connect(DB_PATH)
-    cursor = conn.cursor()
-    cursor.execute('''
-        SELECT substr(start_time, 1, 10) as day, SUM(duration_seconds) 
-        FROM app_usage 
+    rows = run_query('''
+        SELECT substr(start_time, 1, 10) AS day, SUM(duration_seconds)
+        FROM app_usage
         GROUP BY day
     ''')
-    rows = cursor.fetchall()
-    conn.close()
-    return dict(rows)
+    return {day: secs or 0 for day, secs in rows}
 
-def get_progression_stats():
-    daily_data = get_daily_time()
+
+def get_hourly_time(date_str):
+    rows = run_query('''
+        SELECT CAST(substr(start_time, 12, 2) AS INTEGER) AS hr, SUM(duration_seconds)
+        FROM app_usage
+        WHERE substr(start_time, 1, 10) = ?
+        GROUP BY hr
+    ''', (date_str,))
+    return {hr: secs or 0 for hr, secs in rows}
+
+
+def get_site_totals(date_str):
+    """Everything tracked on one day: [(title, app_name, seconds)], biggest first."""
+    return run_query('''
+        SELECT window_title, MAX(app_name), SUM(duration_seconds) AS total_seconds
+        FROM app_usage
+        WHERE substr(start_time, 1, 10) = ?
+        GROUP BY window_title
+        ORDER BY total_seconds DESC
+    ''', (date_str,))
+
+
+def get_all_apps():
+    return run_query('''
+        SELECT window_title, MAX(app_name), SUM(duration_seconds) AS total_seconds
+        FROM app_usage
+        GROUP BY window_title
+        HAVING total_seconds >= 60
+        ORDER BY total_seconds DESC
+        LIMIT 50
+    ''')
+
+
+def get_activity_for_date(date_str):
+    # LIMIT 30 prevents freezing
+    return run_query('''
+        SELECT window_title, MAX(app_name), SUM(duration_seconds) AS total_duration
+        FROM app_usage
+        WHERE substr(start_time, 1, 10) = ? AND duration_seconds >= 60
+        GROUP BY window_title
+        ORDER BY total_duration DESC
+        LIMIT 30
+    ''', (date_str,))
+
+
+def get_progression_stats(daily_data):
     total_days = len(daily_data)
-    productive_days = sum(1 for time in daily_data.values() if time >= 14400)
+    productive_days = sum(1 for t in daily_data.values() if t >= 14400)
     return total_days, productive_days
 
+
+# --- TASKS ---
+def add_task(title, repeat_daily):
+    db_write("INSERT INTO tasks (title, repeat_daily, created) VALUES (?, ?, ?)",
+             (title, 1 if repeat_daily else 0, datetime.now().strftime('%Y-%m-%d')))
+
+
+def delete_task(task_id):
+    db_write("DELETE FROM task_log WHERE task_id = ?", (task_id,))
+    db_write("DELETE FROM tasks WHERE id = ?", (task_id,))
+
+
+def set_task_done(task_id, day, done):
+    if done:
+        db_write("INSERT OR IGNORE INTO task_log (task_id, day) VALUES (?, ?)", (task_id, day))
+    else:
+        db_write("DELETE FROM task_log WHERE task_id = ? AND day = ?", (task_id, day))
+
+
+def get_tasks(today):
+    """Tasks to show on `today` (YYYY-MM-DD). Daily tasks reset every day; a one-time task stays
+    until it is checked off, then disappears the following day."""
+    logs = {}
+    for task_id, day in run_query("SELECT task_id, day FROM task_log"):
+        logs.setdefault(task_id, set()).add(day)
+    today_d = datetime.strptime(today, '%Y-%m-%d').date()
+    out = []
+    for task_id, title, repeat, created in run_query("SELECT id, title, repeat_daily, created FROM tasks ORDER BY id"):
+        days = logs.get(task_id, set())
+        done = today in days
+        if not repeat and days and not done:
+            continue  # one-time task finished on an earlier day
+        streak = 0
+        if repeat:
+            d = today_d if done else today_d - timedelta(days=1)
+            while d.isoformat() in days:
+                streak += 1
+                d -= timedelta(days=1)
+        out.append({"id": task_id, "title": title or "", "repeat": bool(repeat), "done": done, "streak": streak})
+    return out
+
+
+# --- FORMATTING HELPERS ---
 def format_time(seconds):
+    seconds = int(seconds or 0)
     hours = seconds // 3600
     minutes = (seconds % 3600) // 60
     if hours > 0:
         return f"{hours}h {minutes}m"
-    else:
-        return f"{minutes}m"
+    return f"{minutes}m" if minutes > 0 else f"{seconds}s"
+
+
+def format_time_short(seconds):
+    seconds = int(seconds or 0)
+    minutes = seconds // 60
+    return f"{seconds}s" if minutes == 0 else f"{minutes}m"
+
+
+def describe(title, app):
+    """Turn a stored (title, app_name) pair into a display name and a subtitle."""
+    title = title or "Unknown"
+    app = (app or "").lower()
+    if app in BROWSERS:
+        return title, app.replace(".exe", "").capitalize()
+    return title.replace(".exe", "").capitalize(), "Application"
+
+
+def shorten(text, limit):
+    return text if len(text) <= limit else text[:limit - 3] + "..."
+
+
+def draw_sparkline(canvas, values, color, w=84, h=30):
+    canvas.delete("all")
+    if not values:
+        values = [0, 0]
+    if len(values) == 1:
+        values = values * 2
+    lo, hi = min(values), max(values)
+    pad = 3
+    pts = []
+    for i, v in enumerate(values):
+        x = pad + i * (w - 2 * pad) / (len(values) - 1)
+        y = h / 2 if hi == lo else (h - pad) - ((v - lo) / (hi - lo)) * (h - 2 * pad)
+        pts += [x, y]
+    canvas.create_line(*pts, fill=color, width=2, smooth=True, capstyle="round", joinstyle="round")
+
+
+def _load_font(bold, px):
+    names = ["segoeuib.ttf", "seguisb.ttf", "DejaVuSans-Bold.ttf"] if bold else ["segoeui.ttf", "DejaVuSans.ttf"]
+    for name in names:
+        try:
+            return ImageFont.truetype(name, max(1, int(round(px))))
+        except OSError:
+            continue
+    return ImageFont.load_default()
+
+
+def dots_layout(w, scale, with_stats=True, max_cell=32, rows=7, cols=20):
+    """Geometry of a dot grid on a canvas `w` px wide: (cell, dot, dots_height, canvas_height)."""
+    reserved = int(170 * scale) + int(24 * scale) if with_stats else 0
+    cell = min((w - reserved) / (cols - 0.3), max_cell * scale)
+    dot = cell * 0.7
+    dots_h = (rows - 1) * cell + dot
+    return cell, dot, dots_h, int(dots_h) + 2
+
+
+def render_progress(w, h, scale, cells, hover_idx, stats, rows=7, cols=20, selected_idx=None, max_cell=32):
+    """Smooth (anti-aliased) dot grid, optionally with Current/Estimated stats to its right.
+    Dots are flush with the top-left corner; the stats are aligned to the dots' top and bottom edges."""
+    stats_w = int(170 * scale)
+    cell, dot, dots_h, _ = dots_layout(w, scale, bool(stats), max_cell, rows, cols)
+    dots_w = (cols - 1) * cell + dot
+
+    base = Image.new("RGB", (w, h), PANEL)
+
+    # circles: drawn at 4x then shrunk, which is what gives smooth edges
+    SS = 4
+    layer = Image.new("RGB", (int(dots_w) + 3, int(dots_h) + 3), PANEL)
+    big = layer.resize((layer.width * SS, layer.height * SS))
+    bd = ImageDraw.Draw(big)
+    for idx, color in enumerate(cells):
+        r, c = divmod(idx, cols)
+        x1, y1 = c * cell * SS, r * cell * SS
+        box = [x1, y1, x1 + dot * SS, y1 + dot * SS]
+        if idx == hover_idx:
+            bd.ellipse(box, fill=color, outline="white", width=2 * SS)
+        elif idx == selected_idx:
+            bd.ellipse(box, fill=color, outline="#e9d5ff", width=2 * SS)
+        else:
+            bd.ellipse(box, fill=color)
+    base.paste(big.resize(layer.size, Image.LANCZOS), (0, 0))
+
+    if not stats:
+        return base, (cell, dot, rows, cols)
+
+    # stats text
+    d = ImageDraw.Draw(base)
+    f_title, f_num, f_cap = _load_font(True, 15 * scale), _load_font(True, 28 * scale), _load_font(False, 11 * scale)
+
+    def cap_h(font, ch="H"):
+        return -font.getbbox(ch, anchor="ls")[1]
+
+    def stat_block(top, title, value, caption, color, x0, x1):
+        # the cap-height tops of the title and the number both sit exactly on `top`
+        d.text((x0, top + cap_h(f_title)), title, font=f_title, fill="#e5e7eb", anchor="ls")
+        num_base = top + cap_h(f_num, "0")
+        d.text((x1, num_base), str(value), font=f_num, fill=color, anchor="rs")
+        cap_base = num_base + 10 * scale + cap_h(f_cap)
+        d.text((x0, cap_base), caption, font=f_cap, fill=MUTED, anchor="ls")
+        return cap_base + f_cap.getmetrics()[1]  # bottom of the block, descenders included
+
+    current, estimated = stats
+    sx = w - stats_w
+    block_h = stat_block(0, "Current", current, "Days over 4 hours", PINK, sx, w)
+    stat_block(dots_h - block_h, "Estimated", estimated, "Total days tracked", ACCENT, sx, w)
+    return base, (cell, dot, rows, cols)
+
+
+def dot_at(geom, x, y):
+    """Index of the dot under pixel (x, y), or None."""
+    if not geom:
+        return None
+    cell, dot, rows, cols = geom
+    col, row = round((x - dot / 2) / cell), round((y - dot / 2) / cell)
+    if 0 <= col < cols and 0 <= row < rows:
+        cx, cy = col * cell + dot / 2, row * cell + dot / 2
+        if (x - cx) ** 2 + (y - cy) ** 2 <= (cell / 2) ** 2:
+            return row * cols + col
+    return None
+
+
+# --- CLOCK (timer + stopwatch) ---
+def fmt_hms(secs):
+    secs = max(0, int(secs))
+    return f"{secs // 3600:02d}:{secs % 3600 // 60:02d}:{secs % 60:02d}"
+
+
+def fmt_mini(secs):
+    secs = max(0, int(secs))
+    h, rem = divmod(secs, 3600)
+    m, sec = divmod(rem, 60)
+    return f"{h}:{m:02d}:{sec:02d}" if h else f"{m:02d}:{sec:02d}"
+
+
+class ClockModel:
+    """Timer + stopwatch state, kept apart from the UI. `now` is injectable so it can be tested."""
+
+    def __init__(self, now=time.monotonic):
+        self.now = now
+        self.t_state, self.t_left, self.t_end = "idle", 0.0, 0.0      # idle / running / paused / done
+        self.s_state, self.s_elapsed, self.s_start = "idle", 0.0, 0.0  # idle / running / paused
+
+    # timer
+    def t_remaining(self):
+        return max(0.0, self.t_end - self.now()) if self.t_state == "running" else self.t_left
+
+    def t_toggle(self, total=0):
+        n = self.now()
+        if self.t_state in ("idle", "done"):
+            if total <= 0:
+                return
+            self.t_state, self.t_left, self.t_end = "running", float(total), n + total
+        elif self.t_state == "running":
+            self.t_left, self.t_state = max(0.0, self.t_end - n), "paused"
+        else:
+            self.t_state, self.t_end = "running", n + self.t_left
+
+    def t_reset(self):
+        self.t_state, self.t_left = "idle", 0.0
+
+    def t_poll(self):
+        """True once, at the moment the timer reaches zero."""
+        if self.t_state == "running" and self.now() >= self.t_end:
+            self.t_state, self.t_left = "done", 0.0
+            return True
+        return False
+
+    # stopwatch
+    def s_value(self):
+        if self.s_state == "running":
+            return self.s_elapsed + (self.now() - self.s_start)
+        return self.s_elapsed
+
+    def s_toggle(self):
+        n = self.now()
+        if self.s_state == "running":
+            self.s_elapsed, self.s_state = self.s_elapsed + (n - self.s_start), "paused"
+        else:
+            self.s_state, self.s_start = "running", n
+
+    def s_reset(self):
+        self.s_state, self.s_elapsed = "idle", 0.0
+
+    def active_mode(self):
+        """Which clock the floating window should show (the timer wins if both are active)."""
+        if self.t_state != "idle":
+            return "Timer"
+        if self.s_state != "idle":
+            return "Stopwatch"
+        return None
+
+
+class MiniClock(ctk.CTkToplevel):
+    """Small always-on-top, draggable clock shown while the main window is minimised."""
+
+    def __init__(self, app):
+        super().__init__(app)
+        self.app = app
+        self.withdraw()
+        self.overrideredirect(True)
+        self.attributes("-topmost", True)
+        self.configure(fg_color=HL_BORDER)  # 1px purple edge
+        self.geometry("250x74")
+        self._dx = self._dy = 0
+        self._placed = False
+        self._last = None
+
+        body = ctk.CTkFrame(self, fg_color=PANEL, corner_radius=0)
+        body.pack(fill="both", expand=True, padx=1, pady=1)
+
+        # left: small mode label above the big time; right: two round buttons, centred vertically
+        self.mode_label = ctk.CTkLabel(body, text="TIMER", font=("Segoe UI", 9, "bold"), text_color=ACCENT,
+                                       anchor="w", height=14)
+        self.mode_label.place(x=16, y=11)
+        self.time_label = ctk.CTkLabel(body, text="00:00", font=("Segoe UI", 28, "bold"), text_color="white",
+                                       anchor="w", height=34)
+        self.time_label.place(x=14, y=28)
+        self.open_btn = ctk.CTkButton(body, text="⤢", width=36, height=36, corner_radius=18,
+                                      font=("Segoe UI Symbol", 14), fg_color="#1f1f2a", hover_color="#2a2a38",
+                                      command=app.restore_from_mini)
+        self.open_btn.place(relx=1.0, x=-14, rely=0.5, anchor="e")
+        self.toggle_btn = ctk.CTkButton(body, text="⏸", width=36, height=36, corner_radius=18,
+                                        font=("Segoe UI Symbol", 14), fg_color="#7c3aed", hover_color="#6d28d9",
+                                        command=app.mini_toggle)
+        self.toggle_btn.place(relx=1.0, x=-58, rely=0.5, anchor="e")
+
+        for widget in (body, self.mode_label, self.time_label):  # drag from anywhere that isn't a button
+            widget.bind("<ButtonPress-1>", self._start_drag)
+            widget.bind("<B1-Motion>", self._drag)
+
+    def _start_drag(self, event):
+        self._dx, self._dy = event.x_root - self.winfo_x(), event.y_root - self.winfo_y()
+
+    def _drag(self, event):
+        self.wm_geometry(f"+{event.x_root - self._dx}+{event.y_root - self._dy}")
+
+    def set_view(self, mode, text, state):
+        view = (mode, text, state)
+        if view == self._last:
+            return
+        self._last = view
+        suffix = {"paused": "  ·  PAUSED", "done": "  ·  TIME'S UP"}.get(state, "")
+        self.mode_label.configure(text=mode.upper() + suffix, text_color=PINK if state == "done" else ACCENT)
+        self.time_label.configure(text=text, text_color=SOFT if state == "paused" else "white")
+        self.toggle_btn.configure(text={"running": "⏸", "done": "✕"}.get(state, "▶"))
+
+    def show(self):
+        if not self._placed:  # first time: top-right corner of the screen
+            scale = self.app.ui_scale()
+            x = self.winfo_screenwidth() - int(250 * scale) - 24
+            self.wm_geometry(f"+{x}+40")
+            self._placed = True
+        if not self.winfo_viewable():
+            self.deiconify()
+        self.attributes("-topmost", True)
+        self.lift()
+
+    def hide(self):
+        if self.winfo_viewable():
+            self.withdraw()
+
 
 # --- UI APPLICATION ---
 class Dashboard(ctk.CTk):
@@ -92,253 +461,872 @@ class Dashboard(ctk.CTk):
         super().__init__()
 
         self.title("Tabwise Tracker")
-        self.geometry("1050x750")
-        self.configure(fg_color="#0f0f13")
+        self.geometry("1180x760")
+        self.minsize(1000, 700)
+        self.configure(fg_color=BG)
 
         self.grid_columnconfigure(1, weight=1)
         self.grid_rowconfigure(0, weight=1)
 
         self.rectangles = {}
+        self.daily_data = {}
+        self.segments = []
+        self.active_tab = "Overview"
+        self.clock = ClockModel()
+        self.mini = None
 
         self.create_sidebar()
-        self.create_main_content()
 
-        self.bind("<FocusIn>", self.on_window_focus)
+        # Right-hand side: top bar + content
+        self.main = ctk.CTkFrame(self, fg_color=BG, corner_radius=0)
+        self.main.grid(row=0, column=1, sticky="nsew")
+        self.main.grid_columnconfigure(0, weight=1)
+        self.main.grid_rowconfigure(2, weight=1)
 
+        self.create_topbar()
+
+        self.content_container = ctk.CTkFrame(self.main, fg_color="transparent")
+        self.content_container.grid(row=2, column=0, sticky="nsew")
+        self.content_container.grid_rowconfigure(0, weight=1)
+        self.content_container.grid_columnconfigure(0, weight=1)
+
+        self.tab_overview = ctk.CTkFrame(self.content_container, fg_color="transparent")
+        self.tab_activity = ctk.CTkFrame(self.content_container, fg_color="transparent")
+        self.tab_websites = ctk.CTkFrame(self.content_container, fg_color="transparent")
+        self.tab_tasks = ctk.CTkFrame(self.content_container, fg_color="transparent")
+        self.tab_clock = ctk.CTkFrame(self.content_container, fg_color="transparent")
+
+        self.build_overview_tab()
+        self.build_activity_tab()
+        self.build_websites_tab()
+        self.build_tasks_tab()
+        self.build_clock_tab()
+
+        self.show_tab("Overview")
+        self.after(30000, self.auto_refresh)
+        self.after(200, self.clock_tick)
+
+    # ------------------------------------------------------------------
+    # Chrome: sidebar + top bar
+    # ------------------------------------------------------------------
     def create_sidebar(self):
-        self.sidebar = ctk.CTkFrame(self, width=200, corner_radius=0, fg_color="#141419")
-        self.sidebar.grid(row=0, column=0, sticky="nsew")
-        
-        logo = ctk.CTkLabel(self.sidebar, text="tabwise", font=("Segoe UI", 24, "bold"), text_color="#a855f7")
-        logo.pack(pady=30, padx=20, anchor="w")
+        wrapper = ctk.CTkFrame(self, width=210, corner_radius=0, fg_color=SIDEBAR)
+        wrapper.grid(row=0, column=0, sticky="nsew")
+        wrapper.grid_propagate(False)
+        wrapper.pack_propagate(False)
+        self.sidebar = wrapper
 
-        self.create_sidebar_btn("Overview", True)
-        self.create_sidebar_btn("Activity", False)
-        self.create_sidebar_btn("Websites", False)
+        brand = ctk.CTkFrame(wrapper, fg_color="transparent")
+        brand.pack(fill="x", padx=16, pady=(18, 22))
+        mark = ctk.CTkLabel(brand, text="▣", width=34, height=34, corner_radius=9, fg_color="#7c3aed",
+                            text_color="white", font=("Segoe UI Symbol", 16))
+        mark.pack(side="left")
+        ctk.CTkLabel(brand, text="tabwise", font=("Segoe UI", 20, "bold"), text_color="white").pack(side="left", padx=10)
 
-    def create_sidebar_btn(self, text, active):
-        color = "#a855f7" if active else "#6b7280"
-        bg = "#1f1f27" if active else "transparent"
-        btn = ctk.CTkButton(self.sidebar, text=text, fg_color=bg, text_color=color, anchor="w", font=("Segoe UI", 14))
-        btn.pack(fill="x", padx=10, pady=5)
+        ctk.CTkLabel(wrapper, text="WORKSPACE", font=("Segoe UI", 10, "bold"), text_color="#4b5563",
+                     anchor="w").pack(fill="x", padx=20, pady=(0, 6))
 
-    def create_main_content(self):
-        self.main_frame = ctk.CTkFrame(self, fg_color="transparent")
-        self.main_frame.grid(row=0, column=1, sticky="nsew", padx=30, pady=30)
+        self.nav_buttons = {}
+        for name, icon in [("Overview", "▦"), ("Tasks", "✓"), ("Clock", "◷"), ("Activity", "↗"), ("Websites", "⊕")]:
+            btn = ctk.CTkButton(
+                wrapper, text=f"  {icon}   {name}", anchor="w", height=38, corner_radius=8,
+                font=("Segoe UI", 13), fg_color="transparent", hover_color="#1a1a22",
+                text_color=MUTED, command=lambda n=name: self.show_tab(n),
+            )
+            btn.pack(fill="x", padx=10, pady=2)
+            self.nav_buttons[name] = btn
 
-        # --- TOP HEADER ROW ---
-        header_frame = ctk.CTkFrame(self.main_frame, fg_color="transparent")
-        header_frame.pack(fill="x", pady=(0, 20))
+        # Hairline on the right edge of the sidebar
+        edge = ctk.CTkFrame(self, width=1, corner_radius=0, fg_color="#1c1c25")
+        edge.grid(row=0, column=0, sticky="nse")
+        self.edge = edge
 
-        header = ctk.CTkLabel(header_frame, text="A little clarity for your day.", font=("Segoe UI", 28, "bold"), text_color="white")
-        header.pack(side="left")
 
-        refresh_btn = ctk.CTkButton(header_frame, text="↻ Refresh", font=("Segoe UI", 12), fg_color="#1f1f27", text_color="#a855f7", width=80, command=self.manual_refresh)
-        refresh_btn.pack(side="right", padx=(10, 0))
+    def create_topbar(self):
+        bar = ctk.CTkFrame(self.main, height=46, corner_radius=0, fg_color=BG)
+        bar.grid(row=0, column=0, sticky="ew")
+        bar.pack_propagate(False)
 
-        perseverence_label = ctk.CTkLabel(header_frame, text="Perseverence", font=("Segoe UI", 14, "bold"), text_color="#9ca3af")
-        perseverence_label.pack(side="right")
+        self.bc_workspace = ctk.CTkLabel(bar, text="My workspace", font=("Segoe UI", 12), text_color=MUTED)
+        self.bc_workspace.pack(side="left", padx=(24, 0))
+        self.bc_slash = ctk.CTkLabel(bar, text="/", font=("Segoe UI", 12), text_color="#374151")
+        self.bc_slash.pack(side="left", padx=8)
+        self.crumb = ctk.CTkLabel(bar, text="Overview", font=("Segoe UI", 12, "bold"), text_color="white")
+        self.crumb.pack(side="left")
+        ctk.CTkLabel(bar, text="Perseverence", font=("Segoe UI", 12, "bold"), text_color="white").pack(side="right", padx=28)
 
-        # --- TOP CARDS ---
-        self.cards_frame = ctk.CTkFrame(self.main_frame, fg_color="transparent")
-        self.cards_frame.pack(fill="x", pady=10)
+        ctk.CTkFrame(self.main, height=1, corner_radius=0, fg_color="#1c1c25").grid(row=1, column=0, sticky="ew")
 
-        self.card_browser_val = self.create_card(self.cards_frame, "Browser time today", "0m")
-        self.card_weekly_val = self.create_card(self.cards_frame, "Weekly time", "0h 0m")
-        self.card_monthly_val = self.create_card(self.cards_frame, "Monthly time", "0h 0m")
-        self.card_total_val = self.create_card(self.cards_frame, "Total time", "0m")
+    def show_tab(self, tab_name):
+        self.active_tab = tab_name
+        self.crumb.configure(text=tab_name)
 
-        # --- BOTTOM SPLIT ---
-        self.bottom_frame = ctk.CTkFrame(self.main_frame, fg_color="transparent")
-        self.bottom_frame.pack(fill="both", expand=True, pady=20)
-        
-        self.bottom_frame.grid_columnconfigure(0, weight=1)
-        self.bottom_frame.grid_columnconfigure(1, weight=1)
+        self.tab_overview.grid_forget()
+        self.tab_activity.grid_forget()
+        self.tab_websites.grid_forget()
+        self.tab_tasks.grid_forget()
+        self.tab_clock.grid_forget()
 
-        # Left side: List
-        self.list_frame = ctk.CTkFrame(self.bottom_frame, fg_color="#141419", corner_radius=15, border_width=1, border_color="#2d2d3d")
-        self.list_frame.grid(row=0, column=0, sticky="nsew", padx=(0, 10))
-        
-        self.list_title = ctk.CTkLabel(self.list_frame, text="Time by website", font=("Segoe UI", 18, "bold"), text_color="white")
-        self.list_title.pack(anchor="w", padx=20, pady=15)
+        if tab_name == "Overview":
+            self.tab_overview.grid(row=0, column=0, sticky="nsew")
+            self.update_overview()
+        elif tab_name == "Activity":
+            self.tab_activity.grid(row=0, column=0, sticky="nsew")
+            self.update_activity()
+        elif tab_name == "Websites":
+            self.tab_websites.grid(row=0, column=0, sticky="nsew")
+            self.update_websites()
+        elif tab_name == "Tasks":
+            self.tab_tasks.grid(row=0, column=0, sticky="nsew")
+            self.update_tasks()
+        elif tab_name == "Clock":
+            self.tab_clock.grid(row=0, column=0, sticky="nsew")
+            self.refresh_clock_view()
+
+        for name, btn in self.nav_buttons.items():
+            if name == tab_name:
+                btn.configure(fg_color=NAV_ACTIVE, text_color="white", hover_color=NAV_ACTIVE)
+            else:
+                btn.configure(fg_color="transparent", text_color=MUTED, hover_color="#1a1a22")
+
+    def auto_refresh(self):
+        if self.active_tab == "Overview":
+            self.update_overview()
+        elif self.active_tab == "Tasks" and self.tasks_date != datetime.now().strftime('%Y-%m-%d'):
+            self.update_tasks()  # midnight passed: daily tasks reset
+        self.after(30000, self.auto_refresh)
+
+    def page_header(self, parent, title, subtitle):
+        header = ctk.CTkFrame(parent, fg_color="transparent")
+        header.pack(fill="x", pady=(0, 20))
+        left = ctk.CTkFrame(header, fg_color="transparent")
+        left.pack(side="left")
+        title_label = ctk.CTkLabel(left, text=title, font=("Segoe UI", 26, "bold"), text_color="white",
+                                   anchor="w", justify="left")
+        title_label.pack(anchor="w")
+        sub_label = ctk.CTkLabel(left, text=subtitle, font=("Segoe UI", 12), text_color=MUTED,
+                                 anchor="w", justify="left")
+        sub_label.pack(anchor="w", pady=(2, 0))
+        right = ctk.CTkFrame(header, fg_color="transparent", width=1, height=1)  # 1x1 when empty (default is 200x200)
+        right.pack(side="right")
+        return right
+
+    def refresh_button(self, parent, **pack_kw):
+        btn = ctk.CTkButton(parent, text="↻  Refresh", width=96, height=34, corner_radius=8, font=("Segoe UI", 12),
+                            fg_color=PANEL, hover_color="#1c1c26", border_width=1, border_color=BORDER,
+                            text_color=ACCENT, command=lambda: self.show_tab(self.active_tab))
+        btn.pack(**pack_kw)
+        return btn
+
+    def panel(self, parent, **kw):
+        return ctk.CTkFrame(parent, fg_color=kw.pop("fg_color", PANEL), corner_radius=14,
+                            border_width=1, border_color=kw.pop("border_color", BORDER), **kw)
+
+    # ==========================================
+    # TAB 1: OVERVIEW
+    # ==========================================
+    def build_overview_tab(self):
+        main_frame = ctk.CTkFrame(self.tab_overview, fg_color="transparent")
+        main_frame.pack(fill="both", expand=True, padx=30, pady=26)
+
+        right = self.page_header(main_frame, "A little clarity for your day.",
+                                 "See where your browser time goes, one tab at a time.")
+        now = datetime.now()
+        self.date_pill = ctk.CTkLabel(right, text=f"▦   Today, {now:%b} {now.day}   ▾", height=34, corner_radius=8,
+                                      fg_color=PANEL, text_color=SOFT, font=("Segoe UI", 12))
+        self.date_pill.pack(side="left", padx=(0, 10), ipadx=10)
+        self.overview_refresh = self.refresh_button(right, side="left", padx=(0, 10))
+        ctk.CTkButton(right, text="⤓  Export", width=90, height=34, corner_radius=8, font=("Segoe UI", 12),
+                      fg_color=PANEL, hover_color="#1c1c26", border_width=1, border_color=BORDER,
+                      text_color="white", command=self.export_csv).pack(side="left")
+
+        # --- stat cards ---
+        self.cards_frame = ctk.CTkFrame(main_frame, fg_color="transparent")
+        self.cards_frame.pack(fill="x")
+        for i in range(4):
+            self.cards_frame.grid_columnconfigure(i, weight=1, uniform="cards")
+
+        self.cards = [
+            self.create_card(0, "Browser time today", "◷", False),
+            self.create_card(1, "Weekly time", "✦", True),
+            self.create_card(2, "Monthly time", "◎", False),
+            self.create_card(3, "Total time", "✦", True),
+        ]
+
+        # --- bottom row ---
+        self.bottom_frame = ctk.CTkFrame(main_frame, fg_color="transparent")
+        self.bottom_frame.pack(fill="both", expand=True, pady=(16, 0))
+        self.bottom_frame.grid_rowconfigure(0, weight=1)
+        self.bottom_frame.grid_columnconfigure(0, weight=2, uniform="bottom")
+        self.bottom_frame.grid_columnconfigure(1, weight=3, uniform="bottom")
+
+        # Time by website
+        self.list_frame = self.panel(self.bottom_frame)
+        self.list_frame.grid(row=0, column=0, sticky="nsew", padx=(0, 8))
+        head = ctk.CTkFrame(self.list_frame, fg_color="transparent")
+        head.pack(fill="x", padx=20, pady=(16, 10))
+        ctk.CTkLabel(head, text="Time by website", font=("Segoe UI", 16, "bold"), text_color="white").pack(side="left")
+        ctk.CTkButton(head, text="View all ↗", width=70, height=22, fg_color="transparent", hover_color="#1c1c26",
+                      text_color=ACCENT, font=("Segoe UI", 11), command=lambda: self.show_tab("Websites")).pack(side="right")
+
+        self.seg_canvas = ctk.CTkCanvas(self.list_frame, height=8, bg=PANEL, highlightthickness=0)
+        self.seg_canvas.pack(fill="x", padx=20, pady=(0, 10))
+        self.seg_canvas.bind("<Configure>", lambda e: self.draw_segments())
 
         self.list_items_frame = ctk.CTkFrame(self.list_frame, fg_color="transparent")
-        self.list_items_frame.pack(fill="x", padx=20)
+        self.list_items_frame.pack(fill="x", padx=20, pady=(0, 14))
 
-        # Right side: Progression Grid
-        self.prog_frame = ctk.CTkFrame(self.bottom_frame, fg_color="#141419", corner_radius=15, border_width=1, border_color="#2d2d3d")
-        self.prog_frame.grid(row=0, column=1, sticky="nsew", padx=(10, 0))
-        
-        prog_title = ctk.CTkLabel(self.prog_frame, text="Progression level", font=("Segoe UI", 22, "bold"), text_color="white")
-        prog_title.pack(anchor="w", padx=20, pady=(15, 5))
-        
-        desc = ctk.CTkLabel(self.prog_frame, text="Success begins the moment you decide not to give up", font=("Segoe UI", 12), text_color="#6b7280")
-        desc.pack(anchor="w", padx=20, pady=(0, 20))
+        # Progression level
+        self.prog_frame = self.panel(self.bottom_frame)
+        self.prog_frame.grid(row=0, column=1, sticky="nsew", padx=(8, 0))
+        ctk.CTkLabel(self.prog_frame, text="Progression level", font=("Segoe UI", 26, "bold"),
+                     text_color="white").pack(anchor="w", padx=24, pady=(18, 2))
+        ctk.CTkLabel(self.prog_frame, text="Success begins the moment you decide not to give up",
+                     font=("Segoe UI", 12), text_color=MUTED).pack(anchor="w", padx=24)
 
-        self.grid_and_stats_frame = ctk.CTkFrame(self.prog_frame, fg_color="transparent")
-        self.grid_and_stats_frame.pack(fill="x", padx=20, pady=10)
-        
-        # --- Left Side: Canvas & Tooltip ---
-        self.left_grid_frame = ctk.CTkFrame(self.grid_and_stats_frame, fg_color="transparent")
-        self.left_grid_frame.pack(side="left", fill="y")
+        body = ctk.CTkFrame(self.prog_frame, fg_color="transparent")
+        body.pack(fill="x", expand=True, padx=24, pady=(10, 18))
+        self.grid_canvas = ctk.CTkCanvas(body, height=int(170 * self.ui_scale()), bg=PANEL, highlightthickness=0)
+        self.grid_canvas.pack(fill="x")
+        self.tooltip_label = ctk.CTkLabel(body, text=HOVER_HINT, font=("Segoe UI", 12, "bold"), text_color=MUTED)
+        self.tooltip_label.pack(anchor="w", pady=(8, 0))
+        self.grid_canvas.bind("<Configure>", lambda e: self.draw_dots())
+        self.grid_canvas.bind("<Motion>", self.on_dot_motion)
+        self.grid_canvas.bind("<Leave>", self.on_dot_leave)
+        self.hover_idx = None
+        self.prog_stats = (0, 0)
+        self.dot_cells = []
+        self.dot_photo = None
+        self.dot_geom = None
 
-        self.grid_canvas = ctk.CTkCanvas(self.left_grid_frame, width=340, height=130, bg="#141419", highlightthickness=0)
-        self.grid_canvas.pack(anchor="w")
-        
-        self.tooltip_label = ctk.CTkLabel(self.left_grid_frame, text="Hover over a box to see details", font=("Segoe UI", 12, "bold"), text_color="#6b7280")
-        self.tooltip_label.pack(anchor="w", pady=(10, 0))
+    def ui_scale(self):
+        try:
+            return float(self._get_window_scaling())
+        except Exception:
+            return 1.0
 
-        # --- Right Side: Stats ---
-        self.right_stats_frame = ctk.CTkFrame(self.grid_and_stats_frame, fg_color="transparent", width=250, height=130)
-        self.right_stats_frame.pack(side="left", fill="y", padx=(20, 0))
-        self.right_stats_frame.pack_propagate(False)
+    def create_card(self, col, title, icon, highlight):
+        fg, border = (HL_BG, HL_BORDER) if highlight else (PANEL, BORDER)
+        card = ctk.CTkFrame(self.cards_frame, fg_color=fg, corner_radius=14, border_width=1,
+                            border_color=border, height=150)
+        card.grid(row=0, column=col, sticky="ew", padx=(0 if col == 0 else 8, 0 if col == 3 else 8))
+        card.pack_propagate(False)
+        card.grid_propagate(False)
 
-        self.create_progression_stats()
-        self.update_grid_and_stats()
-        self.update_list()
+        top = ctk.CTkFrame(card, fg_color="transparent")
+        top.pack(fill="x", padx=18, pady=(14, 0))
+        ctk.CTkLabel(top, text=title, font=("Segoe UI", 12), text_color=ACCENT if highlight else SOFT).pack(side="left")
+        ctk.CTkLabel(top, text=icon, font=("Segoe UI Symbol", 14), text_color=ACCENT if highlight else MUTED).pack(side="right")
 
-    def create_progression_stats(self):
-        # --- CURRENT (Pinned to Top) ---
-        curr_title = ctk.CTkLabel(self.right_stats_frame, text="Current", font=("Segoe UI", 18, "bold"), text_color="#e5e7eb")
-        curr_title.place(x=0, y=0, anchor="nw")
-        
-        self.curr_value_label = ctk.CTkLabel(self.right_stats_frame, text="0", font=("Segoe UI", 26, "bold"), text_color="#ec4899")
-        self.curr_value_label.place(relx=1.0, x=-10, y=0, anchor="ne")
-        
-        curr_desc = ctk.CTkLabel(self.right_stats_frame, text="Days over 4 hours", font=("Segoe UI", 11), text_color="#6b7280")
-        curr_desc.place(x=0, y=28, anchor="nw")
+        value = ctk.CTkLabel(card, text="0m", font=("Segoe UI", 26, "bold"), text_color="#d8b4fe" if highlight else "white")
+        value.pack(anchor="w", padx=18, pady=(4, 0))
+        sub = ctk.CTkLabel(card, text="", font=("Segoe UI", 10), text_color=MUTED)
+        sub.pack(anchor="w", padx=18)
+        delta = ctk.CTkLabel(card, text="", font=("Segoe UI", 10), text_color=GREEN)
+        delta.pack(anchor="w", padx=18)
 
-        # --- ESTIMATED (Pinned to Bottom) ---
-        est_title = ctk.CTkLabel(self.right_stats_frame, text="Estimated", font=("Segoe UI", 18, "bold"), text_color="#e5e7eb")
-        est_title.place(x=0, rely=1.0, y=-20, anchor="sw")
-        
-        self.est_value_label = ctk.CTkLabel(self.right_stats_frame, text="0", font=("Segoe UI", 26, "bold"), text_color="#a855f7")
-        self.est_value_label.place(relx=1.0, x=-10, rely=1.0, y=-20, anchor="se")
-        
-        est_desc = ctk.CTkLabel(self.right_stats_frame, text="Total days tracked", font=("Segoe UI", 11), text_color="#6b7280")
-        est_desc.place(x=0, rely=1.0, y=0, anchor="sw")
+        spark = ctk.CTkCanvas(card, width=84, height=30, bg=fg, highlightthickness=0)
+        spark.place(relx=1.0, rely=1.0, x=-16, y=-16, anchor="se")
+        return {"value": value, "sub": sub, "delta": delta, "spark": spark, "highlight": highlight, "frame": card}
 
-    def on_window_focus(self, event):
-        self.update_grid_and_stats()
-        self.update_list()
+    def update_overview(self):
+        now = datetime.now()
+        today = now.date()
+        today_str = today.isoformat()
+        daily = get_daily_time()
+        self.daily_data = daily
 
-    def manual_refresh(self):
-        self.update_grid_and_stats()
-        self.update_list()
+        today_s = daily.get(today_str, 0)
+        yesterday_s = daily.get((today - timedelta(days=1)).isoformat(), 0)
+        week_start = (today - timedelta(days=today.weekday())).isoformat()  # resets Monday
+        week_s = sum(v for k, v in daily.items() if k >= week_start)
+        month_days = [v for k, v in daily.items() if k.startswith(today.strftime('%Y-%m'))]  # resets on the 1st
+        month_s = sum(month_days)
+        total_s = sum(daily.values())
 
-    def create_card(self, parent, title, value):
-        card = ctk.CTkFrame(parent, fg_color="#141419", corner_radius=15, border_width=1, border_color="#2d2d3d", width=180, height=100)
-        card.pack(side="left", expand=True, fill="x", padx=5)
-        
-        lbl_title = ctk.CTkLabel(card, text=title, font=("Segoe UI", 12), text_color="#9ca3af")
-        lbl_title.pack(anchor="w", padx=15, pady=(4, 0))
-        
-        lbl_value = ctk.CTkLabel(card, text=value, font=("Segoe UI", 22, "bold"), text_color="white")
-        lbl_value.pack(anchor="w", padx=15, pady=(0, 10))
-        return lbl_value
+        sites = get_site_totals(today_str)
 
-    def update_list(self):
+        # --- series for sparklines ---
+        hourly = get_hourly_time(today_str)
+        hour_series = [hourly.get(h, 0) for h in range(now.hour + 1)]
+        last7 = [daily.get((today - timedelta(days=i)).isoformat(), 0) for i in range(6, -1, -1)]
+        last30 = [daily.get((today - timedelta(days=i)).isoformat(), 0) for i in range(29, -1, -1)]
+        base = total_s - sum(last30)
+        cumulative = [base + v for v in accumulate(last30)]
+
+        c_today, c_week, c_month, c_total = self.cards
+
+        c_today["value"].configure(text=format_time(today_s))
+        c_today["sub"].configure(text=f"Across {len(sites)} websites")
+        diff = today_s - yesterday_s
+        if diff > 0:
+            c_today["delta"].configure(text=f"↑ {format_time(diff)} vs. yesterday", text_color=GREEN)
+        elif diff < 0:
+            c_today["delta"].configure(text=f"↓ {format_time(-diff)} vs. yesterday", text_color=RED)
+        else:
+            c_today["delta"].configure(text="Same as yesterday", text_color=MUTED)
+
+        pct = round(week_s / total_s * 100) if total_s else 0
+        c_week["value"].configure(text=format_time(week_s))
+        c_week["sub"].configure(text=f"{pct}% of your browser time")
+
+        c_month["value"].configure(text=format_time(month_s))
+        c_month["sub"].configure(text=f"{len(month_days)} active days this month")
+
+        c_total["value"].configure(text=format_time(total_s))
+        c_total["sub"].configure(text=f"Across {len(daily)} days")
+
+        for card, series in [(c_today, hour_series), (c_week, last7), (c_month, last30), (c_total, cumulative)]:
+            draw_sparkline(card["spark"], series, ACCENT if card["highlight"] else "#4b4b5e")
+
+        # --- progression ---
+        total_days, productive_days = get_progression_stats(daily)
+        self.prog_stats = (productive_days, total_days)
+        self.draw_dots()
+
+        # --- time by website ---
         for widget in self.list_items_frame.winfo_children():
             widget.destroy()
 
-        apps = get_top_apps()
-        for app in apps:
-            self.create_list_item(app[0], format_time(app[1]))
+        top, rest = sites[:5], sites[5:]
+        self.segments = []
+        if not sites or today_s == 0:
+            ctk.CTkLabel(self.list_items_frame, text="Nothing tracked yet today.",
+                         font=("Segoe UI", 12), text_color=MUTED).pack(pady=20)
+            self.draw_segments()
+            return
 
-    def create_list_item(self, name, time_str):
-        item_frame = ctk.CTkFrame(self.list_items_frame, fg_color="transparent")
-        item_frame.pack(fill="x", pady=3) 
-        
-        display_name = name if name else "Unknown"
-        if len(display_name) > 30:
-            display_name = display_name[:27] + "..."
-            
-        lbl_name = ctk.CTkLabel(item_frame, text=display_name, font=("Segoe UI", 12), text_color="white")
-        lbl_name.pack(side="left")
-        
-        lbl_time = ctk.CTkLabel(item_frame, text=time_str, font=("Segoe UI", 12, "bold"), text_color="#a855f7")
-        lbl_time.pack(side="right")
+        biggest = top[0][2] or 1
+        for i, (title, app, secs) in enumerate(top):
+            name, sub = describe(title, app)
+            color = SEG_COLORS[i % len(SEG_COLORS)]
+            self.segments.append((secs, color))
+            self.build_site_row(self.list_items_frame, shorten(name, 24), sub, secs,
+                                round(secs / today_s * 100), secs / biggest, color, name[:1].upper() or "?")
+        if rest:
+            other_s = sum(r[2] for r in rest)
+            self.segments.append((other_s, TRACK))
+            self.build_site_row(self.list_items_frame, "Other websites", f"{len(rest)} more websites", other_s,
+                                round(other_s / today_s * 100), other_s / biggest, "#6b6b85", "•••")
+        self.draw_segments()
 
-    def update_grid_and_stats(self):
-        today_sec = get_today_time()
-        weekly_sec = get_weekly_time()
-        monthly_sec = get_monthly_time()
-        total_sec = get_total_time()
-        
-        # Updates the top cards
-        self.card_browser_val.configure(text=format_time(today_sec))
-        self.card_weekly_val.configure(text=format_time(weekly_sec))
-        self.card_monthly_val.configure(text=format_time(monthly_sec))
-        self.card_total_val.configure(text=format_time(total_sec))
+    def build_site_row(self, parent, name, sub, secs, share, ratio, color, letter):
+        row = ctk.CTkFrame(parent, fg_color="transparent")
+        row.pack(fill="x", pady=4)
+        row.grid_columnconfigure(1, weight=1)
 
-        total_days, productive_days = get_progression_stats()
-        self.curr_value_label.configure(text=str(productive_days))
-        self.est_value_label.configure(text=str(total_days))
+        ctk.CTkLabel(row, text=letter, width=34, height=34, corner_radius=9, fg_color=TILE_BG, text_color=color,
+                     font=("Segoe UI", 13, "bold")).grid(row=0, column=0, rowspan=2, padx=(0, 12))
+        ctk.CTkLabel(row, text=name, font=("Segoe UI", 12, "bold"), text_color="white", height=18,
+                     anchor="w").grid(row=0, column=1, sticky="sw")
+        ctk.CTkLabel(row, text=sub, font=("Segoe UI", 10), text_color=MUTED, height=16,
+                     anchor="w").grid(row=1, column=1, sticky="nw")
+        ctk.CTkLabel(row, text=format_time(secs), font=("Segoe UI", 12, "bold"), text_color="white", height=18,
+                     anchor="e").grid(row=0, column=2, sticky="se")
 
-        self.grid_canvas.delete("all")
-        self.rectangles = {}
-        
-        daily_data = get_daily_time()
-        
-        rows = 7
-        cols = 16
-        box_size = 14
-        spacing = 6
-        MAX_GOAL = 7200 
-        
+        bar_w = 70
+        bar = ctk.CTkCanvas(row, width=bar_w, height=4, bg=PANEL, highlightthickness=0)
+        bar.grid(row=1, column=2, sticky="ne", pady=(5, 0))
+        bar.create_rectangle(0, 0, bar_w, 4, fill=TRACK, outline="")
+        bar.create_rectangle(0, 0, max(3, bar_w * ratio), 4, fill=color, outline="")
+
+        ctk.CTkLabel(row, text=f"{share}%", width=40, anchor="e", font=("Segoe UI", 10),
+                     text_color=MUTED).grid(row=0, column=3, rowspan=2, padx=(10, 0))
+
+    def draw_segments(self):
+        c = self.seg_canvas
+        c.delete("all")
+        w = c.winfo_width()
+        if w <= 1:
+            return
+        total = sum(s for s, _ in self.segments)
+        if total <= 0:
+            c.create_rectangle(0, 0, w, 8, fill=TRACK, outline="")
+            return
+        x = 0
+        for secs, color in self.segments:
+            seg_w = w * secs / total
+            c.create_rectangle(x, 0, x + max(seg_w - 2, 1), 8, fill=color, outline="")
+            x += seg_w
+
+    def compute_dots(self, daily, rows=7, cols=20, max_goal=7200):
+        """Colour, tooltip text and date key for each of the last rows*cols days (oldest first, today last)."""
         today = datetime.now().date()
-        start_date = today - timedelta(days=(rows * cols) - 1)
+        start = today - timedelta(days=rows * cols - 1)
+        cells, info, dates = [], [], []
+        for i in range(rows * cols):
+            day = start + timedelta(days=i)
+            key = day.strftime('%Y-%m-%d')
+            secs = daily.get(key, 0)
+            color = "#2a2a38"
+            if secs > 0:
+                pct = min(secs / max_goal, 1.0)
+                if pct < 0.25: color = "#4c1d95"
+                elif pct < 0.50: color = "#7e22ce"
+                elif pct < 0.75: color = "#a855f7"
+                elif pct < 1.00: color = "#d946ef"
+                else: color = PINK
+            cells.append(color)
+            info.append(f"{day.strftime('%B %d, %Y')} — {format_time(secs)}")
+            dates.append(key)
+        return cells, info, dates
 
-        for row in range(rows):
-            for col in range(cols):
-                current_date = start_date + timedelta(days=(row * cols + col))
-                date_str = current_date.strftime('%Y-%m-%d')
-                
-                seconds_spent = daily_data.get(date_str, 0)
-                color = self.get_color_for_time(seconds_spent, MAX_GOAL)
-                
-                x1 = col * (box_size + spacing)
-                y1 = row * (box_size + spacing)
-                x2 = x1 + box_size
-                y2 = y1 + box_size
-                
-                rect_id = self.grid_canvas.create_rectangle(x1, y1, x2, y2, fill=color, outline="")
-                
-                self.rectangles[rect_id] = {
-                    "date": current_date.strftime('%B %d, %Y'),
-                    "time": format_time(seconds_spent),
-                    "original_color": color
-                }
-                
-                self.grid_canvas.tag_bind(rect_id, "<Enter>", lambda event, r_id=rect_id: self.on_hover(event, r_id))
-                self.grid_canvas.tag_bind(rect_id, "<Leave>", lambda event, r_id=rect_id: self.on_leave(event, r_id))
+    def draw_dots(self):
+        c = self.grid_canvas
+        w, h = c.winfo_width(), c.winfo_height()
+        if w <= 1 or h <= 1:
+            return
 
-    def on_hover(self, event, rect_id):
-        if rect_id in self.rectangles:
-            data = self.rectangles[rect_id]
-            self.tooltip_label.configure(text=f"{data['date']} — {data['time']}", text_color="white")
-            self.grid_canvas.itemconfig(rect_id, outline="white", width=2)
+        # size the canvas so the dots fill the width instead of leaving a gap
+        need = dots_layout(w, self.ui_scale())[3]
+        if abs(h - need) > 1:
+            c.configure(height=need)  # triggers another <Configure>, which draws
+            return
+        self.dot_cells, self.dot_info, _ = self.compute_dots(self.daily_data)
 
-    def on_leave(self, event, rect_id):
-        self.tooltip_label.configure(text="Hover over a box to see details", text_color="#6b7280")
-        self.grid_canvas.itemconfig(rect_id, outline="")
+        img, self.dot_geom = render_progress(w, h, self.ui_scale(), self.dot_cells, self.hover_idx, self.prog_stats)
+        self.dot_photo = ImageTk.PhotoImage(img)  # keep a reference or tk drops it
+        c.delete("all")
+        c.create_image(0, 0, image=self.dot_photo, anchor="nw")
 
-    def get_color_for_time(self, seconds, max_goal):
-        if seconds == 0:
-            return "#2d2d3d"
-            
-        percentage = min(seconds / max_goal, 1.0)
-        
-        if percentage < 0.25:
-            return "#4c1d95"
-        elif percentage < 0.50:
-            return "#7e22ce"
-        elif percentage < 0.75:
-            return "#a855f7"
-        elif percentage < 1.00:
-            return "#d946ef"
+    def on_dot_motion(self, event):
+        if self.dot_cells:
+            self.set_hover(dot_at(self.dot_geom, event.x, event.y))
+
+    def on_dot_leave(self, event):
+        self.set_hover(None)
+
+    def set_hover(self, idx):
+        if idx == self.hover_idx:
+            return
+        self.hover_idx = idx
+        if idx is None:
+            self.tooltip_label.configure(text=HOVER_HINT, text_color=MUTED)
         else:
-            return "#ec4899"
+            self.tooltip_label.configure(text=self.dot_info[idx], text_color="white")
+        self.draw_dots()
+
+    def export_csv(self):
+        path = filedialog.asksaveasfilename(
+            defaultextension=".csv", filetypes=[("CSV file", "*.csv")],
+            initialfile=f"tabwise_export_{datetime.now():%Y-%m-%d}.csv", title="Export usage data")
+        if not path:
+            return
+        rows = run_query("SELECT app_name, window_title, start_time, duration_seconds FROM app_usage ORDER BY start_time")
+        with open(path, "w", newline="", encoding="utf-8-sig") as f:
+            writer = csv.writer(f)
+            writer.writerow(["app_name", "window_title", "start_time", "duration_seconds"])
+            writer.writerows(rows)
+
+    # ==========================================
+    # Shared list rows (Activity + Websites tabs)
+    # ==========================================
+    def build_list_row(self, parent, index, title, app, time_text, highlight=False):
+        name, sub = describe(title, app)
+        row = ctk.CTkFrame(parent, fg_color="transparent")
+        row.pack(fill="x", pady=5, padx=10)
+        row.grid_columnconfigure(2, weight=1)
+
+        ctk.CTkLabel(row, text=str(index + 1), font=("Segoe UI", 13, "bold"), text_color=MUTED,
+                     width=32, anchor="w").grid(row=0, column=0, rowspan=2)
+        ctk.CTkLabel(row, text=name[:1].upper() or "?", width=34, height=34, corner_radius=9, fg_color=TILE_BG,
+                     text_color=ACCENT if highlight else SOFT,
+                     font=("Segoe UI", 13, "bold")).grid(row=0, column=1, rowspan=2, padx=(0, 12))
+        ctk.CTkLabel(row, text=shorten(name, 50), font=("Segoe UI", 13, "bold" if highlight else "normal"),
+                     text_color=ACCENT if highlight else "white", height=18, anchor="w").grid(row=0, column=2, sticky="sw")
+        ctk.CTkLabel(row, text=sub, font=("Segoe UI", 10), text_color=MUTED, height=16,
+                     anchor="w").grid(row=1, column=2, sticky="nw")
+        ctk.CTkLabel(row, text=time_text, font=("Segoe UI", 13, "bold"), text_color="white",
+                     anchor="e").grid(row=0, column=3, rowspan=2, sticky="e")
+
+    # ==========================================
+    # TAB 2: ACTIVITY
+    # ==========================================
+    def build_activity_tab(self):
+        main_frame = ctk.CTkFrame(self.tab_activity, fg_color="transparent")
+        main_frame.pack(fill="both", expand=True, padx=30, pady=26)
+
+        right = self.page_header(main_frame, "Activity Timeline", "Everything you spent time on, day by day.")
+        self.date_var = ctk.StringVar(value="Today")
+        self.date_dropdown = ctk.CTkOptionMenu(
+            right, values=["Today"], variable=self.date_var, command=self.on_date_change,
+            fg_color=PANEL, button_color="#7c3aed", button_hover_color="#6d28d9",
+            dropdown_fg_color=PANEL, height=34, corner_radius=8,
+        )
+        self.date_dropdown.pack(side="right")
+        self.refresh_button(right, side="right", padx=(0, 10))
+
+        self.activity_scroll = ctk.CTkScrollableFrame(main_frame, fg_color=PANEL, corner_radius=14,
+                                                      border_width=1, border_color=BORDER)
+        self.activity_scroll.pack(fill="both", expand=True)
+
+    def update_activity(self):
+        today = datetime.now()
+        date_options = ["Today"] + [(today - timedelta(days=i)).strftime('%Y-%m-%d') for i in range(1, 14)]
+        self.date_dropdown.configure(values=date_options)
+        self.date_var.set("Today")
+        self.on_date_change("Today")
+
+    def on_date_change(self, choice):
+        for widget in self.activity_scroll.winfo_children():
+            widget.destroy()
+        self.update_idletasks()
+
+        query_date = datetime.now().strftime('%Y-%m-%d') if choice == "Today" else choice
+        activities = get_activity_for_date(query_date)
+
+        if not activities:
+            ctk.CTkLabel(self.activity_scroll, text=f"No activity tracked on {choice}.",
+                         font=("Segoe UI", 14), text_color=MUTED).pack(pady=20)
+            return
+
+        def draw_rows():
+            for index, (title, app, duration) in enumerate(activities):
+                self.build_list_row(self.activity_scroll, index, title, app, format_time_short(duration))
+                if index % 5 == 0:
+                    self.update_idletasks()
+
+        self.after(10, draw_rows)
+
+    # ==========================================
+    # TAB 3: WEBSITES
+    # ==========================================
+    def build_websites_tab(self):
+        main_frame = ctk.CTkFrame(self.tab_websites, fg_color="transparent")
+        main_frame.pack(fill="both", expand=True, padx=30, pady=26)
+
+        right = self.page_header(main_frame, "Website Leaderboard", "Your most-used sites and apps of all time.")
+        self.refresh_button(right, side="right")
+
+        self.websites_scroll = ctk.CTkScrollableFrame(main_frame, fg_color=PANEL, corner_radius=14,
+                                                      border_width=1, border_color=BORDER)
+        self.websites_scroll.pack(fill="both", expand=True)
+
+    def update_websites(self):
+        for widget in self.websites_scroll.winfo_children():
+            widget.destroy()
+        self.update_idletasks()
+
+        apps = get_all_apps()
+        if not apps:
+            ctk.CTkLabel(self.websites_scroll, text="No websites tracked yet.",
+                         font=("Segoe UI", 14), text_color=MUTED).pack(pady=20)
+            return
+
+        def draw_rows():
+            for index, (title, app, total_seconds) in enumerate(apps):
+                self.build_list_row(self.websites_scroll, index, title, app,
+                                    format_time(total_seconds), highlight=index <= 2)
+                if index % 5 == 0:
+                    self.update_idletasks()
+
+        self.after(10, draw_rows)
+
+    # ==========================================
+    # TAB 4: DAILY TASKS
+    # ==========================================
+    def build_tasks_tab(self):
+        main_frame = ctk.CTkFrame(self.tab_tasks, fg_color="transparent")
+        main_frame.pack(fill="both", expand=True, padx=30, pady=26)
+
+        right = self.page_header(main_frame, "Daily Tasks", "Build habits, one check at a time.")
+        self.refresh_button(right, side="right")
+        self.task_progress = ctk.CTkLabel(right, text="", height=34, corner_radius=8, fg_color=PANEL,
+                                          text_color=SOFT, font=("Segoe UI", 12, "bold"))
+        self.task_progress.pack(side="right", padx=(0, 10), ipadx=10)
+
+        # --- add a task ---
+        add_panel = self.panel(main_frame)
+        add_panel.pack(fill="x", pady=(0, 14))
+        add_row = ctk.CTkFrame(add_panel, fg_color="transparent")
+        add_row.pack(fill="x", padx=16, pady=14)
+        self.task_entry = ctk.CTkEntry(add_row, placeholder_text="Add a task…  (press Enter)", height=38,
+                                       corner_radius=8, fg_color=BG, border_color=BORDER, text_color="white",
+                                       font=("Segoe UI", 13))
+        self.task_entry.pack(side="left", fill="x", expand=True)
+        self.task_entry.bind("<Return>", lambda e: self.add_task_from_entry())
+        self.task_repeat = ctk.BooleanVar(value=True)
+        ctk.CTkSwitch(add_row, text="Repeat daily", variable=self.task_repeat, progress_color="#7c3aed",
+                      font=("Segoe UI", 12), text_color=SOFT).pack(side="left", padx=16)
+        ctk.CTkButton(add_row, text="+  Add", width=84, height=38, corner_radius=8, font=("Segoe UI", 13, "bold"),
+                      fg_color="#7c3aed", hover_color="#6d28d9", command=self.add_task_from_entry).pack(side="left")
+
+        # --- the list ---
+        self.tasks_scroll = ctk.CTkScrollableFrame(main_frame, fg_color=PANEL, corner_radius=14,
+                                                   border_width=1, border_color=BORDER)
+        self.tasks_scroll.pack(fill="both", expand=True)
+        self.tasks_date = None
+
+    def add_task_from_entry(self):
+        title = self.task_entry.get().strip()
+        if not title:
+            return
+        add_task(title, self.task_repeat.get())
+        self.task_entry.delete(0, "end")
+        self.update_tasks()
+
+    def update_tasks(self):
+        today = datetime.now().strftime('%Y-%m-%d')
+        self.tasks_date = today
+        tasks = get_tasks(today)
+
+        for widget in self.tasks_scroll.winfo_children():
+            widget.destroy()
+
+        done = sum(1 for t in tasks if t["done"])
+        self.task_progress.configure(text=f"{done}/{len(tasks)} done today" if tasks else "No tasks yet")
+
+        if not tasks:
+            ctk.CTkLabel(self.tasks_scroll, text="Nothing here yet. Add your first task above.",
+                         font=("Segoe UI", 14), text_color=MUTED).pack(pady=24)
+            return
+
+        for heading, items in (("DAILY", [t for t in tasks if t["repeat"]]),
+                               ("TO-DO", [t for t in tasks if not t["repeat"]])):
+            if not items:
+                continue
+            ctk.CTkLabel(self.tasks_scroll, text=heading, font=("Segoe UI", 10, "bold"), text_color="#4b5563",
+                         anchor="w").pack(fill="x", padx=14, pady=(12, 2))
+            for t in sorted(items, key=lambda t: t["done"]):  # unfinished first
+                self.build_task_row(self.tasks_scroll, t)
+
+    def build_task_row(self, parent, t):
+        row = ctk.CTkFrame(parent, fg_color="#101016", corner_radius=10, border_width=1, border_color=BORDER)
+        row.pack(fill="x", padx=8, pady=4)
+
+        var = ctk.BooleanVar(value=t["done"])
+        ctk.CTkCheckBox(row, text="", variable=var, width=28, checkbox_width=24, checkbox_height=24,
+                        corner_radius=12, border_width=2, fg_color="#7c3aed", hover_color="#6d28d9",
+                        border_color="#4b4b66", checkmark_color="white",
+                        command=lambda: self.toggle_task(t["id"], var.get())).pack(side="left", padx=(14, 4), pady=14)
+
+        text = ctk.CTkFrame(row, fg_color="transparent")
+        text.pack(side="left", fill="x", expand=True, padx=(6, 0))
+        font = ctk.CTkFont(family="Segoe UI", size=14, overstrike=t["done"])
+        ctk.CTkLabel(text, text=shorten(t["title"], 90), font=font, text_color=MUTED if t["done"] else "white",
+                     anchor="w", height=20).pack(anchor="w")
+        if t["repeat"]:
+            sub = "Repeats daily" + (f"  ·  {t['streak']}-day streak" if t["streak"] else "")
+        else:
+            sub = "One-time"
+        ctk.CTkLabel(text, text=sub, font=("Segoe UI", 10), text_color=ACCENT if t["streak"] else MUTED,
+                     anchor="w", height=16).pack(anchor="w")
+
+        ctk.CTkButton(row, text="✕", width=32, height=32, corner_radius=8, fg_color="transparent",
+                      hover_color="#2a1520", text_color=MUTED, font=("Segoe UI Symbol", 13),
+                      command=lambda: self.confirm_delete_task(t)).pack(side="right", padx=10)
+
+    def toggle_task(self, task_id, done):
+        set_task_done(task_id, datetime.now().strftime('%Y-%m-%d'), done)
+        self.after(10, self.update_tasks)  # redraw after the checkbox finishes its own update
+
+    def confirm_delete_task(self, t):
+        extra = "\nIts streak history will be removed too." if t["repeat"] else ""
+        if messagebox.askyesno("Delete task", f"Delete \u201c{shorten(t['title'], 60)}\u201d?{extra}"):
+            delete_task(t["id"])
+            self.update_tasks()
+
+    # ==========================================
+    # TAB 5: CLOCK
+    # ==========================================
+    def build_clock_tab(self):
+        main_frame = ctk.CTkFrame(self.tab_clock, fg_color="transparent")
+        main_frame.pack(fill="both", expand=True, padx=30, pady=26)
+
+        self.page_header(main_frame, "Clock", "Switch to another app or minimise this one and a small floating clock keeps counting.")
+
+        self.clock_mode = ctk.StringVar(value="Timer")
+        ctk.CTkSegmentedButton(
+            main_frame, values=["Timer", "Stopwatch"], variable=self.clock_mode, width=260, height=38, font=("Segoe UI", 13),
+            command=lambda v: self.refresh_clock_view(), fg_color=PANEL, selected_color="#7c3aed",
+            selected_hover_color="#6d28d9", unselected_color=PANEL, unselected_hover_color="#1c1c26",
+            text_color="white",
+        ).pack(anchor="w", pady=(0, 14))
+
+        card = self.panel(main_frame)
+        card.pack(fill="both", expand=True)
+        center = ctk.CTkFrame(card, fg_color="transparent")
+        center.place(relx=0.5, rely=0.46, anchor="center")
+
+        self.clock_status = ctk.CTkLabel(center, text="Set a time", font=("Segoe UI", 14), text_color=MUTED)
+        self.clock_status.pack()
+
+        # the big readout; in Timer mode it is swapped for editable H : M : S boxes until you press Start
+        holder = ctk.CTkFrame(center, fg_color="transparent", width=560, height=120)
+        holder.pack(pady=(6, 4))
+        holder.pack_propagate(False)
+        self.clock_display = ctk.CTkLabel(holder, text="00:25:00", font=("Segoe UI", 84, "bold"), text_color="white")
+        self.timer_inputs = ctk.CTkFrame(holder, fg_color="transparent")
+        self.t_h, self.t_m, self.t_s = ctk.StringVar(value="0"), ctk.StringVar(value="25"), ctk.StringVar(value="0")
+        for i, (var, label) in enumerate(((self.t_h, "h"), (self.t_m, "min"), (self.t_s, "sec"))):
+            box = ctk.CTkFrame(self.timer_inputs, fg_color="transparent")
+            box.pack(side="left", padx=10)
+            ctk.CTkEntry(box, textvariable=var, width=120, height=80, justify="center", font=("Segoe UI", 48, "bold"),
+                         fg_color=BG, border_color=BORDER, text_color="white").pack()
+            ctk.CTkLabel(box, text=label, font=("Segoe UI", 11), text_color=MUTED).pack(pady=(2, 0))
+            var.trace_add("write", lambda *a: self.refresh_clock_view())
+        self.clock_editing = None
+        self.presets_shown = True
+
+        self.presets_frame = ctk.CTkFrame(center, fg_color="transparent")
+        self.presets_frame.pack(pady=(0, 6))
+        for label, secs in (("5 min", 300), ("10 min", 600), ("25 min", 1500), ("45 min", 2700), ("1 hour", 3600)):
+            ctk.CTkButton(self.presets_frame, text=label, width=76, height=30, corner_radius=8, font=("Segoe UI", 12),
+                          fg_color="#1a1a22", hover_color="#23232d", text_color=SOFT,
+                          command=lambda s=secs: self.set_timer_inputs(s)).pack(side="left", padx=4)
+
+        btns = ctk.CTkFrame(center, fg_color="transparent")
+        btns.pack(pady=(16, 0))
+        self.clock_start_btn = ctk.CTkButton(btns, text="Start", width=150, height=46, corner_radius=10,
+                                             font=("Segoe UI", 15, "bold"), fg_color="#7c3aed", hover_color="#6d28d9",
+                                             command=self.clock_start_pause)
+        self.clock_start_btn.pack(side="left", padx=6)
+        self.clock_reset_btn = ctk.CTkButton(btns, text="Reset", width=110, height=46, corner_radius=10,
+                                             font=("Segoe UI", 14), fg_color="#1a1a22", hover_color="#23232d",
+                                             text_color=SOFT, command=self.clock_reset, state="disabled")
+        self.clock_reset_btn.pack(side="left", padx=6)
+
+    def set_timer_inputs(self, secs):
+        h, rem = divmod(secs, 3600)
+        self.t_h.set(str(h))
+        self.t_m.set(str(rem // 60))
+        self.t_s.set(str(rem % 60))
+
+    def read_timer_inputs(self):
+        def num(var, cap):
+            try:
+                return max(0, min(cap, int(var.get().strip() or 0)))
+            except ValueError:
+                return 0
+        return num(self.t_h, 99) * 3600 + num(self.t_m, 999) * 60 + num(self.t_s, 999)
+
+    def clock_start_pause(self):
+        if self.clock_mode.get() == "Timer":
+            self.clock.t_toggle(self.read_timer_inputs())
+        else:
+            self.clock.s_toggle()
+        self.refresh_clock_view()
+        self.update_mini()
+
+    def clock_reset(self):
+        if self.clock_mode.get() == "Timer":
+            self.clock.t_reset()
+        else:
+            self.clock.s_reset()
+        self.refresh_clock_view()
+        self.update_mini()
+
+    def refresh_clock_view(self):
+        c = self.clock
+        if self.clock_mode.get() == "Timer":
+            state = c.t_state
+            editing = state == "idle"
+            secs = self.read_timer_inputs() if editing else math.ceil(c.t_remaining() - 1e-9)
+            status = {"idle": "Set a time", "running": "Counting down", "paused": "Paused", "done": "Time's up!"}[state]
+            btn = {"idle": "Start", "running": "Pause", "paused": "Resume", "done": "Restart"}[state]
+        else:
+            state = c.s_state
+            editing = False
+            secs = int(c.s_value())
+            status = {"idle": "Ready", "running": "Running", "paused": "Paused"}[state]
+            btn = {"idle": "Start", "running": "Pause", "paused": "Resume"}[state]
+
+        if editing != self.clock_editing:  # swap the big readout and the editable boxes
+            self.clock_editing = editing
+            if editing:
+                self.clock_display.pack_forget()
+                self.timer_inputs.pack(expand=True)
+            else:
+                self.timer_inputs.pack_forget()
+                self.clock_display.pack(expand=True)
+        show_presets = self.clock_mode.get() == "Timer" and editing
+        if show_presets != self.presets_shown:
+            self.presets_shown = show_presets
+            if show_presets:
+                self.presets_frame.pack(pady=(0, 6), after=self.clock_display.master)
+            else:
+                self.presets_frame.pack_forget()
+
+        text = fmt_hms(secs)
+        if self.clock_display.cget("text") != text:
+            self.clock_display.configure(text=text)
+        color = PINK if state == "done" else "white"
+        if self.clock_display.cget("text_color") != color:
+            self.clock_display.configure(text_color=color)
+        if self.clock_status.cget("text") != status:
+            self.clock_status.configure(text=status, text_color=PINK if state == "done" else MUTED)
+        if self.clock_start_btn.cget("text") != btn:
+            self.clock_start_btn.configure(text=btn)
+        reset_state = "normal" if state != "idle" else "disabled"
+        if self.clock_reset_btn.cget("state") != reset_state:
+            self.clock_reset_btn.configure(state=reset_state)
+
+    def clock_tick(self):
+        if self.clock.t_poll():
+            self.ring()
+        if self.active_tab == "Clock":
+            self.refresh_clock_view()
+        self.update_mini()
+        self.after(200, self.clock_tick)
+
+    def ring(self, times=3):
+        try:
+            if winsound:
+                winsound.PlaySound("SystemExclamation", winsound.SND_ALIAS | winsound.SND_ASYNC)
+            else:
+                self.bell()
+        except Exception:
+            pass
+        if times > 1:
+            self.after(900, lambda: self.ring(times - 1))
+
+    # --- floating mini clock (shown whenever the app is minimised or another program is in front) ---
+    def main_window_in_front(self):
+        """True while you are actually working in the app (not minimised, not alt-tabbed away)."""
+        if self.state() not in ("normal", "zoomed"):
+            return False
+        try:
+            focused = self.focus_displayof()  # None when another program has the keyboard focus
+            return focused is not None and focused.winfo_toplevel() is not self.mini
+        except Exception:
+            return True
+
+    def update_mini(self):
+        mode = self.clock.active_mode()
+        if mode and not self.main_window_in_front():
+            if self.mini is None:
+                self.mini = MiniClock(self)
+            if mode == "Timer":
+                state, secs = self.clock.t_state, math.ceil(self.clock.t_remaining() - 1e-9)
+            else:
+                state, secs = self.clock.s_state, int(self.clock.s_value())
+            self.mini.set_view(mode, fmt_mini(secs), state)
+            self.mini.show()
+        elif self.mini is not None:
+            self.mini.hide()
+
+    def mini_toggle(self):
+        mode = self.clock.active_mode()
+        if mode == "Timer":
+            if self.clock.t_state == "done":
+                self.clock.t_reset()  # the ✕ button dismisses a finished timer
+            else:
+                self.clock.t_toggle()
+        elif mode == "Stopwatch":
+            self.clock.s_toggle()
+        self.update_mini()
+        if self.active_tab == "Clock":
+            self.refresh_clock_view()
+
+    def restore_from_mini(self):
+        self.deiconify()
+        self.state("normal")
+        self.attributes("-topmost", True)   # forces the window above other programs...
+        self.after(150, lambda: self.attributes("-topmost", False))  # ...then lets it behave normally
+        self.lift()
+        self.focus_force()
+        self.update_mini()
+
 
 if __name__ == "__main__":
     app = Dashboard()
