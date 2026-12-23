@@ -2,6 +2,7 @@ import csv
 import math
 import os
 import sqlite3
+import threading
 import time
 from datetime import datetime, timedelta
 from itertools import accumulate
@@ -9,6 +10,8 @@ from tkinter import filedialog, messagebox
 
 import customtkinter as ctk
 from PIL import Image, ImageDraw, ImageFont, ImageTk
+
+from sheet_sync import parse_price, send_item
 
 try:
     import winsound
@@ -395,33 +398,93 @@ class MiniClock(ctk.CTkToplevel):
         self.overrideredirect(True)
         self.attributes("-topmost", True)
         self.configure(fg_color=HL_BORDER)  # 1px purple edge
-        self.geometry("250x74")
+        self.geometry("250x236")
         self._dx = self._dy = 0
         self._placed = False
         self._last = None
 
         body = ctk.CTkFrame(self, fg_color=PANEL, corner_radius=0)
         body.pack(fill="both", expand=True, padx=1, pady=1)
+        top = ctk.CTkFrame(body, fg_color=PANEL, corner_radius=0, height=72)
+        top.pack(fill="x")
 
         # left: small mode label above the big time; right: two round buttons, centred vertically
-        self.mode_label = ctk.CTkLabel(body, text="TIMER", font=("Segoe UI", 9, "bold"), text_color=ACCENT,
+        self.mode_label = ctk.CTkLabel(top, text="TIMER", font=("Segoe UI", 9, "bold"), text_color=ACCENT,
                                        anchor="w", height=14)
         self.mode_label.place(x=16, y=11)
-        self.time_label = ctk.CTkLabel(body, text="00:00", font=("Segoe UI", 28, "bold"), text_color="white",
+        self.time_label = ctk.CTkLabel(top, text="00:00", font=("Segoe UI", 28, "bold"), text_color="white",
                                        anchor="w", height=34)
         self.time_label.place(x=14, y=28)
-        self.open_btn = ctk.CTkButton(body, text="⤢", width=36, height=36, corner_radius=18,
+        self.open_btn = ctk.CTkButton(top, text="⤢", width=36, height=36, corner_radius=18,
                                       font=("Segoe UI Symbol", 14), fg_color="#1f1f2a", hover_color="#2a2a38",
                                       command=app.restore_from_mini)
         self.open_btn.place(relx=1.0, x=-14, rely=0.5, anchor="e")
-        self.toggle_btn = ctk.CTkButton(body, text="⏸", width=36, height=36, corner_radius=18,
+        self.toggle_btn = ctk.CTkButton(top, text="⏸", width=36, height=36, corner_radius=18,
                                         font=("Segoe UI Symbol", 14), fg_color="#7c3aed", hover_color="#6d28d9",
                                         command=app.mini_toggle)
         self.toggle_btn.place(relx=1.0, x=-58, rely=0.5, anchor="e")
 
-        for widget in (body, self.mode_label, self.time_label):  # drag from anywhere that isn't a button
+        # item form: name, site price, expected price -> Google Sheet
+        self.entries = []
+        for hint in ("Name", "Site price", "Expected price"):
+            entry = ctk.CTkEntry(body, placeholder_text=hint, height=30, font=("Segoe UI", 12),
+                                 fg_color=BG, border_color=BORDER, text_color="white")
+            entry.pack(fill="x", padx=12, pady=(0, 5))
+            # a borderless window doesn't always take the keyboard on click
+            entry.bind("<Button-1>", lambda e: e.widget.focus_force())
+            entry.bind("<Return>", lambda e: self.send())
+            self.entries.append(entry)
+        self.send_btn = ctk.CTkButton(body, text="Send", height=30, fg_color="#7c3aed",
+                                      hover_color="#6d28d9", command=self.send)
+        self.send_btn.pack(fill="x", padx=12)
+        self.send_status = ctk.CTkLabel(body, text="", height=18, font=("Segoe UI", 10), text_color=MUTED)
+        self.send_status.pack()
+        self._sending = False
+
+        for widget in (body, top, self.mode_label, self.time_label):  # drag from anywhere that isn't a button
             widget.bind("<ButtonPress-1>", self._start_drag)
             widget.bind("<B1-Motion>", self._drag)
+
+    def send(self):
+        if self._sending:
+            return
+        name, site, expected = (entry.get().strip() for entry in self.entries)
+        if not (name and site and expected):
+            self.send_status.configure(text="Fill in all three boxes", text_color=RED)
+            return
+        try:
+            site, expected = parse_price(site), parse_price(expected)
+        except ValueError:
+            self.send_status.configure(text="Write prices like 2,30", text_color=RED)
+            return
+
+        self._sending = True
+        self.send_btn.configure(state="disabled")
+        self.send_status.configure(text="Sending...", text_color=MUTED)
+        result = {}
+
+        def work():  # off the UI thread, so the clock keeps counting
+            try:
+                result["row"] = send_item(name, site, expected)
+            except RuntimeError as error:
+                result["error"] = str(error)
+
+        thread = threading.Thread(target=work, daemon=True)
+        thread.start()
+        self.after(100, lambda: self._check_send(thread, result))
+
+    def _check_send(self, thread, result):
+        if thread.is_alive():
+            self.after(100, lambda: self._check_send(thread, result))
+            return
+        self._sending = False
+        self.send_btn.configure(state="normal")
+        if "row" in result:
+            for entry in self.entries:
+                entry.delete(0, "end")
+            self.send_status.configure(text=f"Added on row {result['row']}", text_color=GREEN)
+        else:  # keep what was typed
+            self.send_status.configure(text=result.get("error", "Sending failed"), text_color=RED)
 
     def _start_drag(self, event):
         self._dx, self._dy = event.x_root - self.winfo_x(), event.y_root - self.winfo_y()
