@@ -25,15 +25,15 @@ DB_PATH = os.path.join(os.path.expanduser("~"), "tabwise_usage.db")
 BROWSERS = ["brave.exe", "chrome.exe", "msedge.exe", "firefox.exe"]
 
 # --- THEME ---
-# Deep green surfaces, off-white text and one mint accent for anything that shows data or can be pressed.
-BG = "#101C1A"
-SIDEBAR = "#0B1513"
-PANEL = "#182825"
-SHADE = "#223632"      # hover and selected backgrounds
-LINE = "#2E4742"       # hairlines and secondary buttons
-STRONG = "#4C6F67"
-WHITE = "#F2F7F5"      # text
-SILVER = "#A9BFB9"     # secondary text
+# Black surfaces, off-white text and one mint accent for anything that shows data or can be pressed.
+BG = "#000000"
+SIDEBAR = "#000000"
+PANEL = "#111111"
+SHADE = "#1F1F1F"      # hover and selected backgrounds
+LINE = "#2C2C2C"       # hairlines and secondary buttons
+STRONG = "#5A5A5A"
+WHITE = "#F5F5F5"      # text
+SILVER = "#ABABAB"     # secondary text
 MINT = "#5FD3B3"
 MINT_DARK = "#48B598"  # pressed / hovered mint
 MINT_SOFT = "#3C8E7B"  # quieter bars
