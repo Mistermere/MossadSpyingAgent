@@ -29,20 +29,20 @@ BROWSERS = ["brave.exe", "chrome.exe", "msedge.exe", "firefox.exe"]
 BG = "#0f0e1a"
 SIDEBAR = "#161524"
 PANEL = "#161524"
-BORDER = "#222036"
-TRACK = "#3d3a5c"
-MUTED = "#6b7280"
-SOFT = "#9ca3af"
-ACCENT = "#a78bfa"
-PINK = "#e879f9"
+BORDER = "#2A2840"
+TRACK = "#3D3A5C"
+MUTED = "#AAAACC"
+SOFT = "#AAAACC"
+ACCENT = "#A78BFA"
+PINK = "#EC4899"
 GREEN = "#34d399"
 RED = "#f87171"
-HL_BG = "#1e1535"      # highlighted card background
-HL_BORDER = "#2f2155"  # highlighted card border
-NAV_ACTIVE = "#2d1f6e"
-TILE_BG = "#1c1830"
+HL_BG = "#1E1B35"      # highlighted card background
+HL_BORDER = "#2D2D4E"  # highlighted card border
+NAV_ACTIVE = "#2D2D4E"
+TILE_BG = "#1E1B35"
 HOVER_HINT = "Hover over a dot to see details"
-SEG_COLORS = ["#7c3aed", "#a78bfa", "#c084fc", "#3d3a5c", "#e879f9"]
+SEG_COLORS = ["#7C3AED", "#A78BFA", "#EC4899", "#AAAACC", "#5C5A7A"]
 
 CREATE_SQL = '''
     CREATE TABLE IF NOT EXISTS app_usage (
@@ -271,9 +271,9 @@ def render_progress(w, h, scale, cells, hover_idx, stats, rows=7, cols=20, selec
         x1, y1 = c * cell * SS, r * cell * SS
         box = [x1, y1, x1 + dot * SS, y1 + dot * SS]
         if idx == hover_idx:
-            bd.ellipse(box, fill=color, outline="white", width=2 * SS)
+            bd.ellipse(box, fill=color, outline="#E8E6FF", width=2 * SS)
         elif idx == selected_idx:
-            bd.ellipse(box, fill=color, outline="#e9d5ff", width=2 * SS)
+            bd.ellipse(box, fill=color, outline="#E8E6FF", width=2 * SS)
         else:
             bd.ellipse(box, fill=color)
     base.paste(big.resize(layer.size, Image.LANCZOS), (0, 0))
@@ -290,7 +290,7 @@ def render_progress(w, h, scale, cells, hover_idx, stats, rows=7, cols=20, selec
 
     def stat_block(top, title, value, caption, color, x0, x1):
         # the cap-height tops of the title and the number both sit exactly on `top`
-        d.text((x0, top + cap_h(f_title)), title, font=f_title, fill="#e5e7eb", anchor="ls")
+        d.text((x0, top + cap_h(f_title)), title, font=f_title, fill="#E8E6FF", anchor="ls")
         num_base = top + cap_h(f_num, "0")
         d.text((x1, num_base), str(value), font=f_num, fill=color, anchor="rs")
         cap_base = num_base + 10 * scale + cap_h(f_cap)
@@ -412,20 +412,20 @@ class MiniClock(ctk.CTkToplevel):
         self.mode_label = ctk.CTkLabel(top, text="TIMER", font=("Segoe UI", 9, "bold"), text_color=ACCENT,
                                        anchor="w", height=14)
         self.mode_label.place(x=16, y=11)
-        self.time_label = ctk.CTkLabel(top, text="00:00", font=("Segoe UI", 28, "bold"), text_color="white",
+        self.time_label = ctk.CTkLabel(top, text="00:00", font=("Segoe UI", 28, "bold"), text_color="#E8E6FF",
                                        anchor="w", height=34)
         self.time_label.place(x=14, y=28)
         self.open_btn = ctk.CTkButton(top, text="⤢", width=36, height=36, corner_radius=18,
-                                      font=("Segoe UI Symbol", 14), fg_color="#1f1f2a", hover_color="#2a2a38",
+                                      font=("Segoe UI Symbol", 14), fg_color="#1E1B35", hover_color="#2A2840",
                                       command=app.restore_from_mini)
         self.open_btn.place(relx=1.0, x=-14, rely=0.5, anchor="e")
         self.toggle_btn = ctk.CTkButton(top, text="⏸", width=36, height=36, corner_radius=18,
-                                        font=("Segoe UI Symbol", 14), fg_color="#7c3aed", hover_color="#6d28d9",
+                                        font=("Segoe UI Symbol", 14), fg_color="#7C3AED", hover_color="#6D28D9",
                                         command=app.mini_toggle)
         self.toggle_btn.place(relx=1.0, x=-58, rely=0.5, anchor="e")
 
         self.form_btn = ctk.CTkButton(top, text="💡", width=36, height=36, corner_radius=18,
-                                      font=("Segoe UI Symbol", 14), fg_color="#1f1f2a", hover_color="#2a2a38",
+                                      font=("Segoe UI Symbol", 14), fg_color="#1E1B35", hover_color="#2A2840",
                                       command=self.toggle_form)
         self.form_btn.place(relx=1.0, x=-102, rely=0.5, anchor="e")
 
@@ -435,14 +435,14 @@ class MiniClock(ctk.CTkToplevel):
         self.entries = []
         for hint in ("Name", "Site price", "Expected price"):
             entry = ctk.CTkEntry(self.form, placeholder_text=hint, height=30, font=("Segoe UI", 12),
-                                 fg_color=BG, border_color=BORDER, text_color="white")
+                                 fg_color=BG, border_color=BORDER, text_color="#E8E6FF")
             entry.pack(fill="x", padx=12, pady=(0, 5))
             # a borderless window doesn't always take the keyboard on click
             entry.bind("<Button-1>", lambda e: e.widget.focus_force())
             entry.bind("<Return>", lambda e: self.send())
             self.entries.append(entry)
-        self.send_btn = ctk.CTkButton(self.form, text="Send", height=30, fg_color="#7c3aed",
-                                      hover_color="#6d28d9", command=self.send)
+        self.send_btn = ctk.CTkButton(self.form, text="Send", height=30, fg_color="#7C3AED",
+                                      hover_color="#6D28D9", command=self.send)
         self.send_btn.pack(fill="x", padx=12)
         self.send_status = ctk.CTkLabel(self.form, text="", height=18, font=("Segoe UI", 10), text_color=MUTED)
         self.send_status.pack()
@@ -457,11 +457,11 @@ class MiniClock(ctk.CTkToplevel):
         if self.form_open:
             self.form.pack(fill="x")
             self.geometry("290x236")
-            self.form_btn.configure(fg_color="#7c3aed", hover_color="#6d28d9")
+            self.form_btn.configure(fg_color="#7C3AED", hover_color="#6D28D9")
         else:
             self.form.pack_forget()
             self.geometry("290x74")
-            self.form_btn.configure(fg_color="#1f1f2a", hover_color="#2a2a38")
+            self.form_btn.configure(fg_color="#1E1B35", hover_color="#2A2840")
             self.focus_set()  # don't keep typing into hidden boxes
 
     def send(self):
@@ -518,7 +518,7 @@ class MiniClock(ctk.CTkToplevel):
         self._last = view
         suffix = {"paused": "  ·  PAUSED", "done": "  ·  TIME'S UP"}.get(state, "")
         self.mode_label.configure(text=mode.upper() + suffix, text_color=PINK if state == "done" else ACCENT)
-        self.time_label.configure(text=text, text_color=SOFT if state == "paused" else "white")
+        self.time_label.configure(text=text, text_color=SOFT if state == "paused" else "#E8E6FF")
         self.toggle_btn.configure(text={"running": "⏸", "done": "✕"}.get(state, "▶"))
 
     def show(self):
@@ -596,7 +596,7 @@ class Dashboard(ctk.CTk):
         wrapper.pack_propagate(False)
         self.sidebar = wrapper
 
-        ctk.CTkLabel(wrapper, text="tabwise", font=("Segoe UI", 18, "bold"), text_color="white",
+        ctk.CTkLabel(wrapper, text="tabwise", font=("Segoe UI", 18, "bold"), text_color="#E8E6FF",
                      anchor="w").pack(fill="x", padx=22, pady=(22, 24))
         ctk.CTkLabel(wrapper, text="Perseverence", font=("Segoe UI", 11), text_color=MUTED,
                      anchor="w").pack(side="bottom", fill="x", padx=22, pady=18)
@@ -605,7 +605,7 @@ class Dashboard(ctk.CTk):
         for name in ("Overview", "Tasks", "Clock", "Activity", "Websites"):
             btn = ctk.CTkButton(
                 wrapper, text=f"  {name}", anchor="w", height=38, corner_radius=8,
-                font=("Segoe UI", 13), fg_color="transparent", hover_color="#1a1a22",
+                font=("Segoe UI", 13), fg_color="transparent", hover_color="#1E1B35",
                 text_color=MUTED, command=lambda n=name: self.show_tab(n),
             )
             btn.pack(fill="x", padx=10, pady=2)
@@ -638,9 +638,9 @@ class Dashboard(ctk.CTk):
 
         for name, btn in self.nav_buttons.items():
             if name == tab_name:
-                btn.configure(fg_color=NAV_ACTIVE, text_color="white", hover_color=NAV_ACTIVE)
+                btn.configure(fg_color=NAV_ACTIVE, text_color="#E8E6FF", hover_color=NAV_ACTIVE)
             else:
-                btn.configure(fg_color="transparent", text_color=MUTED, hover_color="#1a1a22")
+                btn.configure(fg_color="transparent", text_color=MUTED, hover_color="#1E1B35")
 
     def auto_refresh(self):
         if self.active_tab == "Overview":
@@ -654,7 +654,7 @@ class Dashboard(ctk.CTk):
         header.pack(fill="x", pady=(0, 20))
         left = ctk.CTkFrame(header, fg_color="transparent")
         left.pack(side="left")
-        title_label = ctk.CTkLabel(left, text=title, font=("Segoe UI", 26, "bold"), text_color="white",
+        title_label = ctk.CTkLabel(left, text=title, font=("Segoe UI", 26, "bold"), text_color="#E8E6FF",
                                    anchor="w", justify="left")
         title_label.pack(anchor="w")
         right = ctk.CTkFrame(header, fg_color="transparent", width=1, height=1)  # 1x1 when empty (default is 200x200)
@@ -663,7 +663,7 @@ class Dashboard(ctk.CTk):
 
     def refresh_button(self, parent, **pack_kw):
         btn = ctk.CTkButton(parent, text="Refresh", width=96, height=34, corner_radius=8, font=("Segoe UI", 12),
-                            fg_color=PANEL, hover_color="#1c1c26", border_width=1, border_color=BORDER,
+                            fg_color=PANEL, hover_color="#1E1B35", border_width=1, border_color=BORDER,
                             text_color=ACCENT, command=lambda: self.show_tab(self.active_tab))
         btn.pack(**pack_kw)
         return btn
@@ -683,8 +683,8 @@ class Dashboard(ctk.CTk):
                                  "See where your browser time goes, one tab at a time.")
         self.overview_refresh = self.refresh_button(right, side="left", padx=(0, 10))
         ctk.CTkButton(right, text="Export", width=90, height=34, corner_radius=8, font=("Segoe UI", 12),
-                      fg_color=PANEL, hover_color="#1c1c26", border_width=1, border_color=BORDER,
-                      text_color="white", command=self.export_csv).pack(side="left")
+                      fg_color=PANEL, hover_color="#1E1B35", border_width=1, border_color=BORDER,
+                      text_color="#E8E6FF", command=self.export_csv).pack(side="left")
 
         # --- stat cards ---
         self.cards_frame = ctk.CTkFrame(main_frame, fg_color="transparent")
@@ -711,8 +711,8 @@ class Dashboard(ctk.CTk):
         self.list_frame.grid(row=0, column=0, sticky="nsew", padx=(0, 8))
         head = ctk.CTkFrame(self.list_frame, fg_color="transparent")
         head.pack(fill="x", padx=20, pady=(16, 10))
-        ctk.CTkLabel(head, text="Time by website", font=("Segoe UI", 16, "bold"), text_color="white").pack(side="left")
-        ctk.CTkButton(head, text="View all", width=70, height=22, fg_color="transparent", hover_color="#1c1c26",
+        ctk.CTkLabel(head, text="Time by website", font=("Segoe UI", 16, "bold"), text_color="#E8E6FF").pack(side="left")
+        ctk.CTkButton(head, text="View all", width=70, height=22, fg_color="transparent", hover_color="#1E1B35",
                       text_color=ACCENT, font=("Segoe UI", 11), command=lambda: self.show_tab("Websites")).pack(side="right")
 
         self.seg_canvas = ctk.CTkCanvas(self.list_frame, height=8, bg=PANEL, highlightthickness=0)
@@ -725,7 +725,7 @@ class Dashboard(ctk.CTk):
         self.prog_frame = self.panel(self.bottom_frame)
         self.prog_frame.grid(row=0, column=1, sticky="nsew", padx=(8, 0))
         ctk.CTkLabel(self.prog_frame, text="Progression level", font=("Segoe UI", 26, "bold"),
-                     text_color="white").pack(anchor="w", padx=24, pady=(18, 2))
+                     text_color="#E8E6FF").pack(anchor="w", padx=24, pady=(18, 2))
         body = ctk.CTkFrame(self.prog_frame, fg_color="transparent")
         body.pack(fill="x", expand=True, padx=24, pady=(10, 18))
         self.grid_canvas = ctk.CTkCanvas(body, height=int(170 * self.ui_scale()), bg=PANEL, highlightthickness=0)
@@ -758,7 +758,7 @@ class Dashboard(ctk.CTk):
         top.pack(fill="x", padx=18, pady=(14, 0))
         ctk.CTkLabel(top, text=title, font=("Segoe UI", 12), text_color=ACCENT if highlight else SOFT).pack(side="left")
 
-        value = ctk.CTkLabel(card, text="0m", font=("Segoe UI", 26, "bold"), text_color="#d8b4fe" if highlight else "white")
+        value = ctk.CTkLabel(card, text="0m", font=("Segoe UI", 26, "bold"), text_color="#E8E6FF" if highlight else "#E8E6FF")
         value.pack(anchor="w", padx=18, pady=(4, 0))
         sub = ctk.CTkLabel(card, text="", font=("Segoe UI", 10), text_color=MUTED)
         sub.pack(anchor="w", padx=18)
@@ -834,7 +834,7 @@ class Dashboard(ctk.CTk):
             other_s = sum(r[2] for r in rest)
             self.segments.append((other_s, TRACK))
             self.build_site_row(self.list_items_frame, "Other websites", f"{len(rest)} more websites", other_s,
-                                round(other_s / today_s * 100), other_s / biggest, "#6b6b85", "•••")
+                                round(other_s / today_s * 100), other_s / biggest, "#AAAACC", "•••")
         self.draw_segments()
 
     def build_site_row(self, parent, name, sub, secs, share, ratio, color, letter):
@@ -842,11 +842,11 @@ class Dashboard(ctk.CTk):
         row.pack(fill="x", pady=4)
         row.grid_columnconfigure(1, weight=1)
 
-        ctk.CTkLabel(row, text=name, font=("Segoe UI", 12, "bold"), text_color="white", height=18,
+        ctk.CTkLabel(row, text=name, font=("Segoe UI", 12, "bold"), text_color="#E8E6FF", height=18,
                      anchor="w").grid(row=0, column=1, sticky="sw")
         ctk.CTkLabel(row, text=sub, font=("Segoe UI", 10), text_color=MUTED, height=16,
                      anchor="w").grid(row=1, column=1, sticky="nw")
-        ctk.CTkLabel(row, text=format_time(secs), font=("Segoe UI", 12, "bold"), text_color="white", height=18,
+        ctk.CTkLabel(row, text=format_time(secs), font=("Segoe UI", 12, "bold"), text_color="#E8E6FF", height=18,
                      anchor="e").grid(row=0, column=2, sticky="se")
 
         ctk.CTkLabel(row, text=f"{share}%", width=40, anchor="e", font=("Segoe UI", 10),
@@ -877,13 +877,13 @@ class Dashboard(ctk.CTk):
             day = start + timedelta(days=i)
             key = day.strftime('%Y-%m-%d')
             secs = daily.get(key, 0)
-            color = "#2a2a38"
+            color = "#2A2840"
             if secs > 0:
                 pct = min(secs / max_goal, 1.0)
-                if pct < 0.25: color = "#4c1d95"
-                elif pct < 0.50: color = "#7e22ce"
-                elif pct < 0.75: color = "#a855f7"
-                elif pct < 1.00: color = "#d946ef"
+                if pct < 0.25: color = "#3D3A5C"
+                elif pct < 0.50: color = "#7C3AED"
+                elif pct < 0.75: color = "#A78BFA"
+                elif pct < 1.00: color = "#C084FC"
                 else: color = PINK
             cells.append(color)
             info.append(f"{day.strftime('%B %d, %Y')} — {format_time(secs)}")
@@ -922,7 +922,7 @@ class Dashboard(ctk.CTk):
         if idx is None:
             self.tooltip_label.configure(text=HOVER_HINT, text_color=MUTED)
         else:
-            self.tooltip_label.configure(text=self.dot_info[idx], text_color="white")
+            self.tooltip_label.configure(text=self.dot_info[idx], text_color="#E8E6FF")
         self.draw_dots()
 
     def export_csv(self):
@@ -949,10 +949,10 @@ class Dashboard(ctk.CTk):
         ctk.CTkLabel(row, text=str(index + 1), font=("Segoe UI", 13, "bold"), text_color=MUTED,
                      width=32, anchor="w").grid(row=0, column=0, rowspan=2)
         ctk.CTkLabel(row, text=shorten(name, 50), font=("Segoe UI", 13, "bold" if highlight else "normal"),
-                     text_color=ACCENT if highlight else "white", height=18, anchor="w").grid(row=0, column=2, sticky="sw")
+                     text_color=ACCENT if highlight else "#E8E6FF", height=18, anchor="w").grid(row=0, column=2, sticky="sw")
         ctk.CTkLabel(row, text=sub, font=("Segoe UI", 10), text_color=MUTED, height=16,
                      anchor="w").grid(row=1, column=2, sticky="nw")
-        ctk.CTkLabel(row, text=time_text, font=("Segoe UI", 13, "bold"), text_color="white",
+        ctk.CTkLabel(row, text=time_text, font=("Segoe UI", 13, "bold"), text_color="#E8E6FF",
                      anchor="e").grid(row=0, column=3, rowspan=2, sticky="e")
 
     # ==========================================
@@ -966,7 +966,7 @@ class Dashboard(ctk.CTk):
         self.date_var = ctk.StringVar(value="Today")
         self.date_dropdown = ctk.CTkOptionMenu(
             right, values=["Today"], variable=self.date_var, command=self.on_date_change,
-            fg_color=PANEL, button_color="#7c3aed", button_hover_color="#6d28d9",
+            fg_color=PANEL, button_color="#7C3AED", button_hover_color="#6D28D9",
             dropdown_fg_color=PANEL, height=34, corner_radius=8,
         )
         self.date_dropdown.pack(side="right")
@@ -1057,15 +1057,15 @@ class Dashboard(ctk.CTk):
         add_row = ctk.CTkFrame(add_panel, fg_color="transparent")
         add_row.pack(fill="x", padx=16, pady=14)
         self.task_entry = ctk.CTkEntry(add_row, placeholder_text="Add a task…  (press Enter)", height=38,
-                                       corner_radius=8, fg_color=BG, border_color=BORDER, text_color="white",
+                                       corner_radius=8, fg_color=BG, border_color=BORDER, text_color="#E8E6FF",
                                        font=("Segoe UI", 13))
         self.task_entry.pack(side="left", fill="x", expand=True)
         self.task_entry.bind("<Return>", lambda e: self.add_task_from_entry())
         self.task_repeat = ctk.BooleanVar(value=True)
-        ctk.CTkSwitch(add_row, text="Repeat daily", variable=self.task_repeat, progress_color="#7c3aed",
+        ctk.CTkSwitch(add_row, text="Repeat daily", variable=self.task_repeat, progress_color="#7C3AED",
                       font=("Segoe UI", 12), text_color=SOFT).pack(side="left", padx=16)
         ctk.CTkButton(add_row, text="+  Add", width=84, height=38, corner_radius=8, font=("Segoe UI", 13, "bold"),
-                      fg_color="#7c3aed", hover_color="#6d28d9", command=self.add_task_from_entry).pack(side="left")
+                      fg_color="#7C3AED", hover_color="#6D28D9", command=self.add_task_from_entry).pack(side="left")
 
         # --- the list ---
         self.tasks_scroll = ctk.CTkScrollableFrame(main_frame, fg_color=PANEL, corner_radius=14,
@@ -1101,25 +1101,25 @@ class Dashboard(ctk.CTk):
                                ("TO-DO", [t for t in tasks if not t["repeat"]])):
             if not items:
                 continue
-            ctk.CTkLabel(self.tasks_scroll, text=heading, font=("Segoe UI", 10, "bold"), text_color="#4b5563",
+            ctk.CTkLabel(self.tasks_scroll, text=heading, font=("Segoe UI", 10, "bold"), text_color="#5C5A7A",
                          anchor="w").pack(fill="x", padx=14, pady=(12, 2))
             for t in sorted(items, key=lambda t: t["done"]):  # unfinished first
                 self.build_task_row(self.tasks_scroll, t)
 
     def build_task_row(self, parent, t):
-        row = ctk.CTkFrame(parent, fg_color="#101016", corner_radius=10, border_width=1, border_color=BORDER)
+        row = ctk.CTkFrame(parent, fg_color="#161524", corner_radius=10, border_width=1, border_color=BORDER)
         row.pack(fill="x", padx=8, pady=4)
 
         var = ctk.BooleanVar(value=t["done"])
         ctk.CTkCheckBox(row, text="", variable=var, width=28, checkbox_width=24, checkbox_height=24,
-                        corner_radius=12, border_width=2, fg_color="#7c3aed", hover_color="#6d28d9",
-                        border_color="#4b4b66", checkmark_color="white",
+                        corner_radius=12, border_width=2, fg_color="#7C3AED", hover_color="#6D28D9",
+                        border_color="#5C5A7A", checkmark_color="#E8E6FF",
                         command=lambda: self.toggle_task(t["id"], var.get())).pack(side="left", padx=(14, 4), pady=14)
 
         text = ctk.CTkFrame(row, fg_color="transparent")
         text.pack(side="left", fill="x", expand=True, padx=(6, 0))
         font = ctk.CTkFont(family="Segoe UI", size=14, overstrike=t["done"])
-        ctk.CTkLabel(text, text=shorten(t["title"], 90), font=font, text_color=MUTED if t["done"] else "white",
+        ctk.CTkLabel(text, text=shorten(t["title"], 90), font=font, text_color=MUTED if t["done"] else "#E8E6FF",
                      anchor="w", height=20).pack(anchor="w")
         if t["repeat"]:
             sub = "Repeats daily" + (f"  ·  {t['streak']}-day streak" if t["streak"] else "")
@@ -1154,9 +1154,9 @@ class Dashboard(ctk.CTk):
         self.clock_mode = ctk.StringVar(value="Timer")
         ctk.CTkSegmentedButton(
             main_frame, values=["Timer", "Stopwatch"], variable=self.clock_mode, width=260, height=38, font=("Segoe UI", 13),
-            command=lambda v: self.refresh_clock_view(), fg_color=PANEL, selected_color="#7c3aed",
-            selected_hover_color="#6d28d9", unselected_color=PANEL, unselected_hover_color="#1c1c26",
-            text_color="white",
+            command=lambda v: self.refresh_clock_view(), fg_color=PANEL, selected_color="#7C3AED",
+            selected_hover_color="#6D28D9", unselected_color=PANEL, unselected_hover_color="#1E1B35",
+            text_color="#E8E6FF",
         ).pack(anchor="w", pady=(0, 14))
 
         card = self.panel(main_frame)
@@ -1171,14 +1171,14 @@ class Dashboard(ctk.CTk):
         holder = ctk.CTkFrame(center, fg_color="transparent", width=560, height=120)
         holder.pack(pady=(6, 4))
         holder.pack_propagate(False)
-        self.clock_display = ctk.CTkLabel(holder, text="00:25:00", font=("Segoe UI", 84, "bold"), text_color="white")
+        self.clock_display = ctk.CTkLabel(holder, text="00:25:00", font=("Segoe UI", 84, "bold"), text_color="#E8E6FF")
         self.timer_inputs = ctk.CTkFrame(holder, fg_color="transparent")
         self.t_h, self.t_m, self.t_s = ctk.StringVar(value="0"), ctk.StringVar(value="25"), ctk.StringVar(value="0")
         for i, (var, label) in enumerate(((self.t_h, "h"), (self.t_m, "min"), (self.t_s, "sec"))):
             box = ctk.CTkFrame(self.timer_inputs, fg_color="transparent")
             box.pack(side="left", padx=10)
             ctk.CTkEntry(box, textvariable=var, width=120, height=80, justify="center", font=("Segoe UI", 48, "bold"),
-                         fg_color=BG, border_color=BORDER, text_color="white").pack()
+                         fg_color=BG, border_color=BORDER, text_color="#E8E6FF").pack()
             ctk.CTkLabel(box, text=label, font=("Segoe UI", 11), text_color=MUTED).pack(pady=(2, 0))
             var.trace_add("write", lambda *a: self.refresh_clock_view())
         self.clock_editing = None
@@ -1188,17 +1188,17 @@ class Dashboard(ctk.CTk):
         self.presets_frame.pack(pady=(0, 6))
         for label, secs in (("5 min", 300), ("10 min", 600), ("25 min", 1500), ("45 min", 2700), ("1 hour", 3600)):
             ctk.CTkButton(self.presets_frame, text=label, width=76, height=30, corner_radius=8, font=("Segoe UI", 12),
-                          fg_color="#1a1a22", hover_color="#23232d", text_color=SOFT,
+                          fg_color="#1E1B35", hover_color="#2A2840", text_color=SOFT,
                           command=lambda s=secs: self.set_timer_inputs(s)).pack(side="left", padx=4)
 
         btns = ctk.CTkFrame(center, fg_color="transparent")
         btns.pack(pady=(16, 0))
         self.clock_start_btn = ctk.CTkButton(btns, text="Start", width=150, height=46, corner_radius=10,
-                                             font=("Segoe UI", 15, "bold"), fg_color="#7c3aed", hover_color="#6d28d9",
+                                             font=("Segoe UI", 15, "bold"), fg_color="#7C3AED", hover_color="#6D28D9",
                                              command=self.clock_start_pause)
         self.clock_start_btn.pack(side="left", padx=6)
         self.clock_reset_btn = ctk.CTkButton(btns, text="Reset", width=110, height=46, corner_radius=10,
-                                             font=("Segoe UI", 14), fg_color="#1a1a22", hover_color="#23232d",
+                                             font=("Segoe UI", 14), fg_color="#1E1B35", hover_color="#2A2840",
                                              text_color=SOFT, command=self.clock_reset, state="disabled")
         self.clock_reset_btn.pack(side="left", padx=6)
 
@@ -1266,7 +1266,7 @@ class Dashboard(ctk.CTk):
         text = fmt_hms(secs)
         if self.clock_display.cget("text") != text:
             self.clock_display.configure(text=text)
-        color = PINK if state == "done" else "white"
+        color = PINK if state == "done" else "#E8E6FF"
         if self.clock_display.cget("text_color") != color:
             self.clock_display.configure(text_color=color)
         if self.clock_status.cget("text") != status:
