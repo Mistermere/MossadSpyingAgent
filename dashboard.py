@@ -42,7 +42,7 @@ BORDER = HL_BORDER = TRACK = LINE
 MUTED = SOFT = SILVER
 ACCENT = PINK = GREEN = LEAF
 RED = "#FF9B8A"        # warnings in the floating clock's form
-NAV_ACTIVE = SHADE
+NAV_ACTIVE = PANEL    # darker than other highlights so the green label stays readable
 
 CREATE_SQL = '''
     CREATE TABLE IF NOT EXISTS app_usage (
