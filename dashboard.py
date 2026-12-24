@@ -596,9 +596,9 @@ class Dashboard(ctk.CTk):
         wrapper.pack_propagate(False)
         self.sidebar = wrapper
 
-        ctk.CTkLabel(wrapper, text="tabwise", font=("Segoe UI", 18, "bold"), text_color=WHITE,
+        ctk.CTkLabel(wrapper, text="tabwise", font=("Segoe UI", 18, "bold"), text_color="white",
                      anchor="w").pack(fill="x", padx=22, pady=(22, 24))
-        ctk.CTkLabel(wrapper, text="Perseverence", font=("Segoe UI", 11), text_color=SILVER,
+        ctk.CTkLabel(wrapper, text="Perseverence", font=("Segoe UI", 11), text_color=MUTED,
                      anchor="w").pack(side="bottom", fill="x", padx=22, pady=18)
 
         self.nav_buttons = {}
