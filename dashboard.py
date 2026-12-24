@@ -440,6 +440,9 @@ class MiniClock(ctk.CTkToplevel):
             # a borderless window doesn't always take the keyboard on click
             entry.bind("<Button-1>", lambda e: e.widget.focus_force())
             entry.bind("<Return>", lambda e: self.send())
+            index = len(self.entries)
+            entry.bind("<Up>", lambda e, i=index: self.focus_entry(i - 1))
+            entry.bind("<Down>", lambda e, i=index: self.focus_entry(i + 1))
             self.entries.append(entry)
         self.send_btn = ctk.CTkButton(self.form, text="Send", height=30, fg_color="#7c3aed",
                                       hover_color="#6d28d9", command=self.send)
@@ -463,6 +466,11 @@ class MiniClock(ctk.CTkToplevel):
             self.geometry("290x74")
             self.form_btn.configure(fg_color="#1f1f2a", hover_color="#2a2a38")
             self.focus_set()  # don't keep typing into hidden boxes
+
+    def focus_entry(self, index):
+        """Up/Down arrows move between the boxes, wrapping at the ends."""
+        self.entries[index % len(self.entries)].focus_force()
+        return "break"
 
     def send(self):
         if self._sending:

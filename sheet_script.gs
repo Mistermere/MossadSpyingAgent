@@ -1,5 +1,5 @@
 // Paste into the sheet: Extensions > Apps Script, then deploy as a web app.
-// Adds name to column A, site price to C and expected price to D, on a new row.
+// Adds name to column A, site price to C, expected price to D and the date to F, on a new row.
 function doPost(e) {
   var lock = LockService.getScriptLock();
   lock.waitLock(15000);
@@ -27,6 +27,10 @@ function doPost(e) {
     sheet.getRange(row, 3, 1, 2).setValues([[item.site, item.expected]]);
     if (last > 1) {  // same euro format as the row above
       sheet.getRange(row, 3, 1, 2).setNumberFormats(sheet.getRange(last, 3, 1, 2).getNumberFormats());
+    }
+    // Date of the trade, as sent by the app (YYYY-MM-DD).
+    if (/^\d{4}-\d{2}-\d{2}$/.test(item.date)) {
+      sheet.getRange(row, 6).setValue(item.date).setNumberFormat('dd.mm.yyyy');
     }
     SpreadsheetApp.flush();
     return reply({ok: true, row: row});

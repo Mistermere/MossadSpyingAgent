@@ -3,6 +3,7 @@ import json
 import os
 import re
 import urllib.request
+from datetime import date
 
 # The web app address is kept outside the repo: anyone who has it can add rows to the sheet.
 URL_FILE = os.path.join(os.path.expanduser("~"), "tabwise_sheet_url.txt")
@@ -29,7 +30,8 @@ def send_item(name, site_price, expected_price):
         raise RuntimeError("Sheet URL file missing")
     if not url.startswith("https://script.google.com/"):
         raise RuntimeError("Bad URL in sheet file")
-    data = json.dumps({"name": name, "site": site_price, "expected": expected_price}).encode("utf-8")
+    data = json.dumps({"name": name, "site": site_price, "expected": expected_price,
+                       "date": date.today().isoformat()}).encode("utf-8")
     request = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"})
     try:
         with urllib.request.urlopen(request, timeout=20) as response:
