@@ -398,7 +398,7 @@ class MiniClock(ctk.CTkToplevel):
         self.overrideredirect(True)
         self.attributes("-topmost", True)
         self.configure(fg_color=HL_BORDER)  # 1px purple edge
-        self.geometry("250x236")
+        self.geometry("290x74")  # form starts hidden; the bulb button opens it
         self._dx = self._dy = 0
         self._placed = False
         self._last = None
@@ -424,26 +424,45 @@ class MiniClock(ctk.CTkToplevel):
                                         command=app.mini_toggle)
         self.toggle_btn.place(relx=1.0, x=-58, rely=0.5, anchor="e")
 
+        self.form_btn = ctk.CTkButton(top, text="💡", width=36, height=36, corner_radius=18,
+                                      font=("Segoe UI Symbol", 14), fg_color="#1f1f2a", hover_color="#2a2a38",
+                                      command=self.toggle_form)
+        self.form_btn.place(relx=1.0, x=-102, rely=0.5, anchor="e")
+
         # item form: name, site price, expected price -> Google Sheet
+        self.form = ctk.CTkFrame(body, fg_color=PANEL, corner_radius=0)
+        self.form_open = False
         self.entries = []
         for hint in ("Name", "Site price", "Expected price"):
-            entry = ctk.CTkEntry(body, placeholder_text=hint, height=30, font=("Segoe UI", 12),
+            entry = ctk.CTkEntry(self.form, placeholder_text=hint, height=30, font=("Segoe UI", 12),
                                  fg_color=BG, border_color=BORDER, text_color="white")
             entry.pack(fill="x", padx=12, pady=(0, 5))
             # a borderless window doesn't always take the keyboard on click
             entry.bind("<Button-1>", lambda e: e.widget.focus_force())
             entry.bind("<Return>", lambda e: self.send())
             self.entries.append(entry)
-        self.send_btn = ctk.CTkButton(body, text="Send", height=30, fg_color="#7c3aed",
+        self.send_btn = ctk.CTkButton(self.form, text="Send", height=30, fg_color="#7c3aed",
                                       hover_color="#6d28d9", command=self.send)
         self.send_btn.pack(fill="x", padx=12)
-        self.send_status = ctk.CTkLabel(body, text="", height=18, font=("Segoe UI", 10), text_color=MUTED)
+        self.send_status = ctk.CTkLabel(self.form, text="", height=18, font=("Segoe UI", 10), text_color=MUTED)
         self.send_status.pack()
         self._sending = False
 
         for widget in (body, top, self.mode_label, self.time_label):  # drag from anywhere that isn't a button
             widget.bind("<ButtonPress-1>", self._start_drag)
             widget.bind("<B1-Motion>", self._drag)
+
+    def toggle_form(self):
+        self.form_open = not self.form_open
+        if self.form_open:
+            self.form.pack(fill="x")
+            self.geometry("290x236")
+            self.form_btn.configure(fg_color="#7c3aed", hover_color="#6d28d9")
+        else:
+            self.form.pack_forget()
+            self.geometry("290x74")
+            self.form_btn.configure(fg_color="#1f1f2a", hover_color="#2a2a38")
+            self.focus_set()  # don't keep typing into hidden boxes
 
     def send(self):
         if self._sending:
@@ -505,7 +524,7 @@ class MiniClock(ctk.CTkToplevel):
     def show(self):
         if not self._placed:  # first time: top-right corner of the screen
             scale = self.app.ui_scale()
-            x = self.winfo_screenwidth() - int(250 * scale) - 24
+            x = self.winfo_screenwidth() - int(290 * scale) - 24
             self.wm_geometry(f"+{x}+40")
             self._placed = True
         if not self.winfo_viewable():
