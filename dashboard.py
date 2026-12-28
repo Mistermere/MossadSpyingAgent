@@ -65,45 +65,69 @@ SCHEMA = (CREATE_SQL, TASKS_SQL, TASK_LOG_SQL)
 
 
 # --- DATABASE FUNCTIONS ---
+_conn = None
+
+
+def db():
+    """One shared connection (UI thread only), with tables and index created on first use."""
+    global _conn
+    if _conn is None:
+        _conn = sqlite3.connect(DB_PATH)
+        for stmt in SCHEMA:
+            _conn.execute(stmt)
+        try:  # makes single-day lookups and daily totals much faster on a long history
+            _conn.execute("CREATE INDEX IF NOT EXISTS usage_by_time ON app_usage(start_time, duration_seconds)")
+            _conn.commit()
+        except sqlite3.OperationalError:
+            pass  # the tracker is writing right now; it gets created on a later start
+    return _conn
+
+
 def run_query(sql, params=()):
     """Run a query, creating the tables first so the dashboard works even before the tracker has."""
-    conn = sqlite3.connect(DB_PATH)
-    try:
-        for stmt in SCHEMA:
-            conn.execute(stmt)
-        return conn.execute(sql, params).fetchall()
-    finally:
-        conn.close()
+    return db().execute(sql, params).fetchall()
 
 
 def db_write(sql, params=()):
-    conn = sqlite3.connect(DB_PATH)
-    try:
-        for stmt in SCHEMA:
-            conn.execute(stmt)
-        cur = conn.execute(sql, params)
-        conn.commit()
-        return cur.lastrowid
-    finally:
-        conn.close()
+    conn = db()
+    with conn:  # commits, or rolls back on error
+        return conn.execute(sql, params).lastrowid
+
+
+def day_range(date_str):
+    """Bounds for start_time on one day. '~' sorts after any time of day."""
+    return date_str, date_str + "~"
+
+
+_older_days = (None, {})  # (cutoff day, totals before it): old days no longer change
+
+
+def _totals(where, cutoff):
+    rows = run_query(f"""
+        SELECT substr(start_time, 1, 10) AS day, SUM(duration_seconds)
+        FROM app_usage
+        WHERE start_time {where} ?
+        GROUP BY day
+    """, (cutoff,))
+    return {day: secs or 0 for day, secs in rows}
 
 
 def get_daily_time():
-    rows = run_query('''
-        SELECT substr(start_time, 1, 10) AS day, SUM(duration_seconds)
-        FROM app_usage
-        GROUP BY day
-    ''')
-    return {day: secs or 0 for day, secs in rows}
+    """Seconds per day. Only the last week is re-read; a long session is saved with an earlier start."""
+    global _older_days
+    cutoff = (datetime.now() - timedelta(days=7)).strftime('%Y-%m-%d')
+    if _older_days[0] != cutoff:
+        _older_days = (cutoff, _totals("<", cutoff))
+    return {**_older_days[1], **_totals(">=", cutoff)}
 
 
 def get_hourly_time(date_str):
     rows = run_query('''
         SELECT CAST(substr(start_time, 12, 2) AS INTEGER) AS hr, SUM(duration_seconds)
         FROM app_usage
-        WHERE substr(start_time, 1, 10) = ?
+        WHERE start_time >= ? AND start_time < ?
         GROUP BY hr
-    ''', (date_str,))
+    ''', day_range(date_str))
     return {hr: secs or 0 for hr, secs in rows}
 
 
@@ -112,10 +136,10 @@ def get_site_totals(date_str):
     return run_query('''
         SELECT window_title, MAX(app_name), SUM(duration_seconds) AS total_seconds
         FROM app_usage
-        WHERE substr(start_time, 1, 10) = ?
+        WHERE start_time >= ? AND start_time < ?
         GROUP BY window_title
         ORDER BY total_seconds DESC
-    ''', (date_str,))
+    ''', day_range(date_str))
 
 
 def get_all_apps():
@@ -134,11 +158,11 @@ def get_activity_for_date(date_str):
     return run_query('''
         SELECT window_title, MAX(app_name), SUM(duration_seconds) AS total_duration
         FROM app_usage
-        WHERE substr(start_time, 1, 10) = ? AND duration_seconds >= 60
+        WHERE start_time >= ? AND start_time < ? AND duration_seconds >= 60
         GROUP BY window_title
         ORDER BY total_duration DESC
         LIMIT 30
-    ''', (date_str,))
+    ''', day_range(date_str))
 
 
 def get_progression_stats(daily_data):
@@ -234,7 +258,7 @@ def nice_time_scale(values):
 
 def render_hours(w, h, scale, hourly, hover=None, now_hour=None):
     """24 rounded bars, one per hour, with a labelled axis underneath."""
-    SS = 3
+    SS = 2
     axis_h = int(20 * scale)
     plot_h = max(1, h - axis_h)
     slot = w / 24
@@ -280,7 +304,7 @@ def heat_layout(w, scale, max_cell=28):
 
 def render_heatmap(w, h, scale, cells, hover=None):
     """Calendar grid: columns are weeks, rows are Monday to Sunday, today is last."""
-    SS = 4
+    SS = 2
     cell, dot, _ = heat_layout(w, scale)
     big = Image.new("RGB", (w * SS, h * SS), PANEL)
     d = ImageDraw.Draw(big)
@@ -532,7 +556,7 @@ class HourChart(ctk.CTkFrame):
     def __init__(self, parent, app, height=96):
         super().__init__(parent, fg_color="transparent")
         self.app = app
-        self.hourly, self.now_hour, self.hover, self.photo = {}, None, None, None
+        self.hourly, self.now_hour, self.hover, self.photo, self.drawn = {}, None, None, None, None
         self.readout = ctk.CTkLabel(self, text="", font=(FONT, 11), text_color=MUTED, height=16, anchor="e")
         self.readout.pack(fill="x")
         self.canvas = ctk.CTkCanvas(self, height=int(height * app.ui_scale()), width=10, bg=PANEL,
@@ -568,6 +592,10 @@ class HourChart(ctk.CTkFrame):
         w, h = c.winfo_width(), c.winfo_height()
         if w <= 1 or h <= 1:
             return
+        key = (w, h, sorted(self.hourly.items()), self.hover, self.now_hour)
+        if key == self.drawn:
+            return
+        self.drawn = key
         self.photo = ImageTk.PhotoImage(render_hours(w, h, self.app.ui_scale(), self.hourly,
                                                      self.hover, self.now_hour))
         c.delete("all")
@@ -697,6 +725,13 @@ class Dashboard(ctk.CTk):
         for widget in frame.winfo_children():
             widget.destroy()
 
+    def unchanged(self, frame, data):
+        """True if `frame` already shows `data`, so its widgets can be kept."""
+        if getattr(frame, "shown", None) == data:
+            return True
+        frame.shown = data
+        return False
+
     def draw_in_batches(self, frame, items, build, start=0, generation=None):
         """Build long lists a few rows at a time so the window never freezes."""
         if generation is None:
@@ -805,6 +840,7 @@ class Dashboard(ctk.CTk):
         self.grid_canvas.bind("<Motion>", self.on_heat_motion)
         self.grid_canvas.bind("<Leave>", lambda e: self.set_hover(None))
         self.hover_idx, self.heat_cells, self.heat_info, self.heat_photo = None, [], [], None
+        self.heat_drawn = None
 
     def update_overview(self):
         now = datetime.now()
@@ -844,6 +880,8 @@ class Dashboard(ctk.CTk):
         self.prog_summary.configure(text=f"{productive_days} of {total_days} tracked days were over 4 hours")
         self.draw_heatmap()
 
+        if self.unchanged(self.list_items_frame, (today_s, sites)):
+            return
         self.clear(self.list_items_frame)
         if not sites or today_s == 0:
             self.empty_state(self.list_items_frame, "Nothing tracked yet today.")
@@ -886,10 +924,13 @@ class Dashboard(ctk.CTk):
             c.configure(height=need)  # triggers another <Configure>, which draws
             return
         self.heat_cells, self.heat_info = self.compute_days(self.daily_data)
-        self.heat_photo = ImageTk.PhotoImage(
-            render_heatmap(w, h, self.ui_scale(), self.heat_cells, self.hover_idx))
-        c.delete("all")
-        c.create_image(0, 0, image=self.heat_photo, anchor="nw")
+        key = (w, h, self.heat_cells, self.hover_idx)
+        if key != self.heat_drawn:
+            self.heat_drawn = key
+            self.heat_photo = ImageTk.PhotoImage(
+                render_heatmap(w, h, self.ui_scale(), self.heat_cells, self.hover_idx))
+            c.delete("all")
+            c.create_image(0, 0, image=self.heat_photo, anchor="nw")
         self.describe_day()
 
     def describe_day(self):
@@ -963,8 +1004,10 @@ class Dashboard(ctk.CTk):
         self.day_total.configure(text=format_time(sum(hourly.values())))
         self.day_chart.set_data(hourly, now.hour if self.day_back == 0 else None)
 
-        self.clear(self.activity_scroll)
         activities = get_activity_for_date(key)
+        if self.unchanged(self.activity_scroll, (key, activities)):
+            return
+        self.clear(self.activity_scroll)
         if not activities:
             self.empty_state(self.activity_scroll, "Nothing over a minute was tracked on this day.")
             return
@@ -987,8 +1030,10 @@ class Dashboard(ctk.CTk):
         self.websites_scroll = self.scroll_panel(body)
 
     def update_websites(self):
-        self.clear(self.websites_scroll)
         apps = get_all_apps()
+        if self.unchanged(self.websites_scroll, apps):
+            return
+        self.clear(self.websites_scroll)
         if not apps:
             self.empty_state(self.websites_scroll, "No websites tracked yet.")
             return
@@ -1041,6 +1086,8 @@ class Dashboard(ctk.CTk):
         today = datetime.now().strftime('%Y-%m-%d')
         self.tasks_date = today
         tasks = get_tasks(today)
+        if self.unchanged(self.tasks_scroll, (today, tasks)):
+            return
         self.clear(self.tasks_scroll)
 
         done = sum(1 for t in tasks if t["done"])
