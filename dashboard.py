@@ -61,7 +61,10 @@ TASK_LOG_SQL = '''
         task_id INTEGER, day TEXT, PRIMARY KEY (task_id, day)
     )
 '''
-SCHEMA = (CREATE_SQL, TASKS_SQL, TASK_LOG_SQL)
+JOURNAL_SQL = '''
+    CREATE TABLE IF NOT EXISTS journal (day TEXT PRIMARY KEY, body TEXT)
+'''
+SCHEMA = (CREATE_SQL, TASKS_SQL, TASK_LOG_SQL, JOURNAL_SQL)
 
 
 # --- DATABASE FUNCTIONS ---
@@ -186,6 +189,25 @@ def get_tasks(today):
                 d -= timedelta(days=1)
         out.append({"id": task_id, "title": title or "", "repeat": bool(repeat), "done": done, "streak": streak})
     return out
+
+
+# --- JOURNAL ---
+def get_entry(day):
+    rows = run_query("SELECT body FROM journal WHERE day = ?", (day,))
+    return rows[0][0] if rows else ""
+
+
+def save_entry(day, body):
+    """One entry per day. Clearing all the text removes the entry."""
+    if body.strip():
+        db_write("INSERT OR REPLACE INTO journal (day, body) VALUES (?, ?)", (day, body))
+    else:
+        db_write("DELETE FROM journal WHERE day = ?", (day,))
+
+
+def get_entries(limit=60):
+    """[(day, body)] for the newest days that have an entry."""
+    return run_query("SELECT day, body FROM journal ORDER BY day DESC LIMIT ?", (limit,))
 
 
 # --- FORMATTING HELPERS ---
@@ -585,16 +607,20 @@ class Dashboard(ctk.CTk):
         self.tab_websites = ctk.CTkFrame(self.content_container, fg_color="transparent")
         self.tab_tasks = ctk.CTkFrame(self.content_container, fg_color="transparent")
         self.tab_clock = ctk.CTkFrame(self.content_container, fg_color="transparent")
+        self.tab_journal = ctk.CTkFrame(self.content_container, fg_color="transparent")
 
         self.build_overview_tab()
         self.build_activity_tab()
         self.build_websites_tab()
         self.build_tasks_tab()
         self.build_clock_tab()
+        self.build_journal_tab()
+        self.protocol("WM_DELETE_WINDOW", self.on_close)
 
         self.show_tab("Overview")
         self.after(30000, self.auto_refresh)
         self.after(200, self.clock_tick)
+        self.after(1000, self.journal_tick)
 
     # ------------------------------------------------------------------
     # Chrome: sidebar + top bar
@@ -617,7 +643,7 @@ class Dashboard(ctk.CTk):
                      anchor="w").pack(fill="x", padx=20, pady=(0, 6))
 
         self.nav_buttons = {}
-        for name, icon in [("Overview", "▦"), ("Tasks", "✓"), ("Clock", "◷"), ("Activity", "↗"), ("Websites", "⊕")]:
+        for name, icon in [("Overview", "▦"), ("Tasks", "✓"), ("Clock", "◷"), ("Journal", "✎"), ("Activity", "↗"), ("Websites", "⊕")]:
             btn = ctk.CTkButton(
                 wrapper, text=f"  {icon}   {name}", anchor="w", height=38, corner_radius=8,
                 font=("Segoe UI", 13), fg_color="transparent", hover_color="#1a1a22",
@@ -648,6 +674,8 @@ class Dashboard(ctk.CTk):
         ctk.CTkFrame(self.main, height=1, corner_radius=0, fg_color="#1c1c25").grid(row=1, column=0, sticky="ew")
 
     def show_tab(self, tab_name):
+        if self.active_tab == "Journal":
+            self.save_journal()  # don't lose the last words when leaving
         self.active_tab = tab_name
         self.crumb.configure(text=tab_name)
 
@@ -656,6 +684,7 @@ class Dashboard(ctk.CTk):
         self.tab_websites.grid_forget()
         self.tab_tasks.grid_forget()
         self.tab_clock.grid_forget()
+        self.tab_journal.grid_forget()
 
         if tab_name == "Overview":
             self.tab_overview.grid(row=0, column=0, sticky="nsew")
@@ -672,6 +701,9 @@ class Dashboard(ctk.CTk):
         elif tab_name == "Clock":
             self.tab_clock.grid(row=0, column=0, sticky="nsew")
             self.refresh_clock_view()
+        elif tab_name == "Journal":
+            self.tab_journal.grid(row=0, column=0, sticky="nsew")
+            self.update_journal()
 
         for name, btn in self.nav_buttons.items():
             if name == tab_name:
@@ -1350,6 +1382,126 @@ class Dashboard(ctk.CTk):
         reset_state = "normal" if state != "idle" else "disabled"
         if self.clock_reset_btn.cget("state") != reset_state:
             self.clock_reset_btn.configure(state=reset_state)
+
+    # ==========================================
+    # TAB 6: JOURNAL
+    # ==========================================
+    def build_journal_tab(self):
+        main_frame = ctk.CTkFrame(self.tab_journal, fg_color="transparent")
+        main_frame.pack(fill="both", expand=True, padx=30, pady=26)
+        self.journal_day = datetime.now().date()
+        self.journal_saved = ""
+        self.journal_entries = None
+
+        right = self.page_header(main_frame, "Journal", "A few lines about each day.")
+
+        def arrow(text, delta):
+            btn = ctk.CTkButton(right, text=text, width=34, height=34, corner_radius=8, fg_color=PANEL,
+                                hover_color="#1c1c26", border_width=1, border_color=BORDER,
+                                text_color=ACCENT, command=lambda: self.step_journal(delta))
+            return btn
+
+        arrow("‹", -1).pack(side="left")
+        self.journal_label = ctk.CTkLabel(right, text="Today", width=150, font=("Segoe UI", 13, "bold"),
+                                          text_color="white")
+        self.journal_label.pack(side="left", padx=4)
+        self.journal_next = arrow("›", 1)
+        self.journal_next.pack(side="left")
+
+        columns = ctk.CTkFrame(main_frame, fg_color="transparent")
+        columns.pack(fill="both", expand=True)
+        columns.grid_rowconfigure(0, weight=1)
+        columns.grid_columnconfigure(0, weight=1)
+
+        page = self.panel(columns)
+        page.grid(row=0, column=0, sticky="nsew", padx=(0, 16))
+        self.journal_status = ctk.CTkLabel(page, text="", font=("Segoe UI", 11), text_color=MUTED, anchor="w")
+        self.journal_status.pack(side="bottom", fill="x", padx=20, pady=(0, 10))
+        self.journal_text = ctk.CTkTextbox(page, fg_color=PANEL, text_color="white", font=("Segoe UI", 14),
+                                           wrap="word", undo=True, border_width=0)
+        self.journal_text.pack(fill="both", expand=True, padx=14, pady=(14, 4))
+
+        side = ctk.CTkFrame(columns, fg_color="transparent", width=230)
+        side.grid(row=0, column=1, sticky="ns")
+        side.pack_propagate(False)
+        ctk.CTkLabel(side, text="PAST ENTRIES", font=("Segoe UI", 10, "bold"), text_color="#4b5563",
+                     anchor="w").pack(fill="x", padx=4, pady=(0, 4))
+        self.journal_list = ctk.CTkScrollableFrame(side, fg_color=PANEL, corner_radius=14,
+                                                   border_width=1, border_color=BORDER)
+        self.journal_list.pack(fill="both", expand=True)
+
+    def update_journal(self):
+        self.load_journal(datetime.now().date())
+
+    def step_journal(self, delta):
+        self.open_journal(self.journal_day + timedelta(days=delta))
+
+    def open_journal(self, day):
+        if day <= datetime.now().date() and self.save_journal():  # stay put if saving failed
+            self.load_journal(day)
+
+    def load_journal(self, day):
+        self.journal_day = day
+        body = get_entry(day.isoformat())
+        self.journal_text.delete("1.0", "end")
+        self.journal_text.insert("1.0", body)
+        self.journal_text.edit_reset()  # Ctrl+Z must not bring back another day's text
+        self.journal_saved = body
+        self.label_journal_day()
+        self.refresh_journal_list()
+
+    def label_journal_day(self):
+        back = (datetime.now().date() - self.journal_day).days
+        self.journal_label.configure(
+            text={0: "Today", 1: "Yesterday"}.get(back, self.journal_day.strftime('%d %b %Y')))
+        self.journal_next.configure(state="normal" if back > 0 else "disabled")
+        tracked = sum(get_hourly_time(self.journal_day.isoformat()).values())
+        self.journal_status.configure(
+            text=f"{self.journal_day.strftime('%A')}  ·  {format_time(tracked)} tracked  ·  saves automatically")
+
+    def save_journal(self):
+        """Write the open entry if it changed. False if it could not be saved."""
+        body = self.journal_text.get("1.0", "end-1c")
+        if body == self.journal_saved:
+            return True
+        try:
+            save_entry(self.journal_day.isoformat(), body)
+        except sqlite3.OperationalError:  # database busy; the next tick tries again
+            self.journal_status.configure(text="Not saved yet, retrying...")
+            return False
+        self.journal_saved = body
+        self.label_journal_day()
+        self.refresh_journal_list()
+        return True
+
+    def refresh_journal_list(self):
+        entries = [(day, shorten((body.strip().splitlines() or [""])[0], 28)) for day, body in get_entries()]
+        if entries == self.journal_entries:
+            return
+        self.journal_entries = entries
+        for widget in self.journal_list.winfo_children():
+            widget.destroy()
+        if not entries:
+            ctk.CTkLabel(self.journal_list, text="No entries yet.", font=("Segoe UI", 13),
+                         text_color=MUTED).pack(pady=24)
+            return
+        for key, first_line in entries:
+            day = datetime.strptime(key, '%Y-%m-%d').date()
+            ctk.CTkButton(self.journal_list, text=f"{day.strftime('%a %d %b %Y')}\n{first_line}", anchor="w",
+                          height=46, corner_radius=8, font=("Segoe UI", 12), fg_color="transparent",
+                          hover_color="#1a1a22", text_color="white",
+                          command=lambda d=day: self.open_journal(d)).pack(fill="x", pady=1)
+
+    def journal_tick(self):
+        if self.active_tab == "Journal":
+            self.save_journal()
+        self.after(1000, self.journal_tick)
+
+    def on_close(self):
+        if not self.save_journal() and not messagebox.askyesno(
+                "Journal not saved", "Your last journal changes could not be saved. Close anyway?"):
+            return
+        self.destroy()
 
     def clock_tick(self):
         if self.clock.t_poll():
