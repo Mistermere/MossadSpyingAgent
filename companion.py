@@ -15,6 +15,29 @@ CHANCE = 0.5        # share of due remarks that actually happen
 SHOW_FOR = 7000     # ms a remark stays in its speech bubble
 
 LINES = {  # Iris: pragmatic, unbothered, quietly compassionate, comically unhinged
+    "hello": [
+        "Oh. You're back. I kept the chair warm. Metaphorically. I don't have a chair.",
+        "Morning, afternoon, whatever. Time is a spreadsheet. What are we doing?",
+        "I'm Iris. I watch the clock so you don't have to stare at it like it owes you money.",
+        "You showed up. That's most of it. The rest is just typing.",
+        "No speech. Pick one thing. Start it. I'll handle the dramatics.",
+    ],
+    "poke": [
+        "Yes? I was busy doing nothing. Professionally.",
+        "Poke me again and I'm filing a complaint with the void.",
+        "If you're tired, say tired. Rest is allowed. I checked.",
+        "I named a dust particle Gerald. He's doing great. How are you doing?",
+        "It doesn't have to be perfect. It has to exist.",
+        "I'm not worried about you. I'm just watching very closely for no reason.",
+        "Bad day? Fine. Do a small thing. Small things count.",
+        "I could overthink this for you, but I've scheduled that for the raccoons.",
+    ],
+    "pause": [
+        "Paused. No judgement. A tiny bit of judgement.",
+        "Break? Good. Go. I'll guard the numbers with my life.",
+        "Stopped the clock. Bold. Time didn't notice, but I did.",
+        "Take what you need. The work isn't going anywhere. Sadly.",
+    ],
     "start": [
         "Fine. Clock's on. Don't make it weird.",
         "Starting now. I'm not emotionally invested. Mostly.",
@@ -88,15 +111,21 @@ class Companion:
         n = self.now()
         if state == "done":
             return self._pick("done", 1.0) if last_state != "done" else None
+        if state == "paused":
+            return self._pick("pause", CHANCE) if last_state == "running" else None
         if state != "running":
             return None
         if last_mode != mode or last_state != "running":  # just started or resumed
             self._next = n + INTERVAL
-            return self._pick("start", CHANCE)
+            return self._pick("start", 1.0)
         if n >= self._next:
             self._next = n + INTERVAL
             return self._pick("tick", CHANCE)
         return None
+
+    def line(self, kind):
+        """A line for a moment outside the clock: "hello" or "poke"."""
+        return self.rng.choice(LINES[kind])
 
     def speak(self, line):
         if line and not self.muted:

@@ -43,7 +43,7 @@ def make_sprite(height):
 class Perch(tk.Toplevel):
     """A borderless see-through window that stays on the top edge of its host window."""
 
-    def __init__(self, host, scale=1.0):
+    def __init__(self, host, scale=1.0, on_poke=None):
         super().__init__(host)
         self.withdraw()
         self.host = host
@@ -56,7 +56,10 @@ class Perch(tk.Toplevel):
         self.image = ImageTk.PhotoImage(sprite, master=self)
         self.width, self.height = sprite.size
         self.inset = int(16 * scale)  # distance from the window's left edge
-        tk.Label(self, image=self.image, bg=KEY, borderwidth=0).pack()
+        figure = tk.Label(self, image=self.image, bg=KEY, borderwidth=0)
+        figure.pack()
+        if on_poke:
+            figure.bind("<Button-1>", lambda e: on_poke())
 
     def place(self):
         x = self.host.winfo_x() + self.inset

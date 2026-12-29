@@ -495,7 +495,7 @@ class MiniClock(ctk.CTkToplevel):
             widget.bind("<ButtonPress-1>", self._start_drag)
             widget.bind("<B1-Motion>", self._drag)
 
-        self.perch = Perch(self, app.ui_scale())  # her, sitting on the top edge
+        self.perch = Perch(self, app.ui_scale(), on_poke=app.poke_companion)  # her, sitting on the top edge
         self.bind("<Configure>", lambda e: self._follow(), add="+")
 
     def _follow(self):
@@ -677,6 +677,7 @@ class Dashboard(ctk.CTk):
         self.show_tab("Overview")
         self.after(30000, self.auto_refresh)
         self.after(200, self.clock_tick)
+        self.after(1500, self.greet_companion)
         self.after(1000, self.journal_tick)
 
     # ------------------------------------------------------------------
@@ -723,11 +724,15 @@ class Dashboard(ctk.CTk):
         card.pack(side="bottom", fill="x", padx=10, pady=12)
         portrait = self._companion_portrait()
         if portrait is not None:
-            ctk.CTkLabel(card, text="", image=portrait).pack(pady=(10, 0))
+            figure = ctk.CTkLabel(card, text="", image=portrait)
+            figure.pack(pady=(10, 0))
+            figure.bind("<Button-1>", lambda e: self.poke_companion())
         else:  # artwork missing: fall back to the emoji
-            ctk.CTkLabel(card, text=CHARACTER, font=("Segoe UI Emoji", 44), height=64).pack(pady=(10, 0))
+            figure = ctk.CTkLabel(card, text=CHARACTER, font=("Segoe UI Emoji", 44), height=64)
+            figure.pack(pady=(10, 0))
+            figure.bind("<Button-1>", lambda e: self.poke_companion())
         self.companion_text = ctk.CTkLabel(card, text="I'm here.", font=("Segoe UI", 12), text_color="white",
-                                           wraplength=160, height=48)
+                                           wraplength=160, height=80)
         self.companion_text.pack(padx=10)
         self.companion_mute_btn = ctk.CTkButton(card, text="Mute", width=80, height=26, corner_radius=8,
                                                 font=("Segoe UI", 11), fg_color="#1f1f2a",
@@ -743,6 +748,19 @@ class Dashboard(ctk.CTk):
             return None
         img.thumbnail((120, 120))
         return ctk.CTkImage(light_image=img, dark_image=img, size=img.size)
+
+    def greet_companion(self):
+        line = self.companion.line("hello")
+        self.companion_say(line)
+        self.companion.speak(line)
+
+    def poke_companion(self):
+        """Clicking her gets a remark, on the dashboard and on the mini clock."""
+        line = self.companion.line("poke")
+        self.companion_say(line)
+        if self.mini is not None and self.mini.winfo_viewable():
+            self.mini.say(line)
+        self.companion.speak(line)
 
     def companion_say(self, line):
         """Shows her line on the dashboard for a few seconds."""
@@ -1626,7 +1644,8 @@ class Dashboard(ctk.CTk):
             return False
         try:
             focused = self.focus_displayof()  # None when another program has the keyboard focus
-            return focused is not None and focused.winfo_toplevel() is not self.mini
+            return focused is not None and focused.winfo_toplevel() not in (
+                self.mini, getattr(self.mini, "perch", None))
         except Exception:
             return True
 
