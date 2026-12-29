@@ -13,7 +13,6 @@ from PIL import Image, ImageDraw, ImageFont, ImageTk
 
 from companion import CHARACTER, SHOW_FOR, Companion
 from sheet_sync import parse_price, send_item
-from walker import DesktopWalker
 
 try:
     import winsound
@@ -630,8 +629,6 @@ class Dashboard(ctk.CTk):
         self.clock = ClockModel()
         self.mini = None
         self.companion = Companion()
-        self.walker = None
-        self.walker_dismissed = False  # "Send her away" lasts until the app is closed
 
         self.create_sidebar()
 
@@ -1575,9 +1572,7 @@ class Dashboard(ctk.CTk):
             return False
         try:
             focused = self.focus_displayof()  # None when another program has the keyboard focus
-            if focused is None or (self.walker is not None and self.walker.owns(focused)):
-                return False
-            return focused.winfo_toplevel() is not self.mini
+            return focused is not None and focused.winfo_toplevel() is not self.mini
         except Exception:
             return True
 
@@ -1590,36 +1585,16 @@ class Dashboard(ctk.CTk):
         else:
             state, secs = None, 0
         line = self.companion.update(mode, state)  # keeps counting while the app is in front too
-        away = not self.main_window_in_front()
-        self.update_walker(away)
-        if mode and away:
+        if mode and not self.main_window_in_front():
             if self.mini is None:
                 self.mini = MiniClock(self)
             self.mini.set_view(mode, fmt_mini(secs), state)
             self.mini.show()
             if line:
-                if self.walker_dismissed:
-                    self.mini.say(line)
-                else:
-                    self.walker.say(line)
+                self.mini.say(line)
                 self.companion.speak(line)
         elif self.mini is not None:
             self.mini.hide()
-
-    def update_walker(self, away):
-        """She walks on the desktop whenever the app is out of the way, timer or not."""
-        if away and not self.walker_dismissed:
-            if self.walker is None:
-                self.walker = DesktopWalker(self, on_open=self.restore_from_mini,
-                                            on_mute=self.companion_toggle_mute,
-                                            on_dismiss=self.dismiss_walker, show_for=SHOW_FOR)
-            self.walker.show()
-        elif self.walker is not None:
-            self.walker.hide()
-
-    def dismiss_walker(self):
-        self.walker_dismissed = True
-        self.walker.hide()
 
     def companion_toggle_mute(self):
         self.companion.muted = not self.companion.muted
