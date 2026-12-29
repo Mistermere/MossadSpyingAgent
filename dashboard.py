@@ -1628,10 +1628,14 @@ class Dashboard(ctk.CTk):
         if line:
             self.companion_say(line)
             self.companion.speak(line)
-        if mode and not self.main_window_in_front():
+        minimised = self.state() == "iconic"
+        if minimised or (mode and not self.main_window_in_front()):
             if self.mini is None:
                 self.mini = MiniClock(self)
-            self.mini.set_view(mode, fmt_mini(secs), state)
+            if mode:
+                self.mini.set_view(mode, fmt_mini(secs), state)
+            else:  # nothing running yet: show the timer as it is set, ready to start
+                self.mini.set_view("Timer", fmt_mini(self.read_timer_inputs()), "idle")
             self.mini.show()
             if line:
                 self.mini.say(line)
@@ -1653,6 +1657,8 @@ class Dashboard(ctk.CTk):
                 self.clock.t_toggle()
         elif mode == "Stopwatch":
             self.clock.s_toggle()
+        else:  # nothing running: start the timer (does nothing if it is set to zero)
+            self.clock.t_toggle(self.read_timer_inputs())
         self.update_mini()
         if self.active_tab == "Clock":
             self.refresh_clock_view()
