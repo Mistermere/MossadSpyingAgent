@@ -175,7 +175,7 @@ LINES = {  # Iris: pragmatic, unbothered, quietly compassionate, comically unhin
         "A pause. How refreshing. How brave.",
         "Break logged. Five minutes is five minutes, not forty.",
         "Ooh, snack time?! Go go go. Bring back nothing, I can't eat.",
-        "By all means, rest. You're allowed. That's not sarcasm, for once.",
+        "By all means, rest. You're allowed. That's not sarcasm. Maybe.",
         "Intermission. Please keep your excuses inside the vehicle.",
         "Paused, precisely. I'll remember the exact second. Forever.",
         "Stretch break! Arms up! Higher! Magnificent!",
