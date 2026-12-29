@@ -11,7 +11,7 @@ from tkinter import filedialog, messagebox
 import customtkinter as ctk
 from PIL import Image, ImageDraw, ImageFont, ImageTk
 
-from companion import CHARACTER, SHOW_FOR, Companion, load_volume, save_volume
+from companion import CHARACTER, Companion, load_volume, save_volume, show_time
 from habits import (REMIND_EVERY, REMIND_FIRST, Distraction, Pomodoro, distracting_site, foreground_title,
                     mark_recap, recap_due, recap_text)
 from perch import Perch
@@ -491,6 +491,7 @@ class MiniClock(ctk.CTkToplevel):
                                          anchor="w", justify="left", wraplength=300)
         self.bubble_label.pack(fill="x", padx=14, pady=8)
         self.bubble_open = False
+        self.bubble_height = 0
         self._hide_id = None
 
         for widget in (body, top, self.mode_label, self.time_label):  # drag from anywhere that isn't a button
@@ -517,7 +518,7 @@ class MiniClock(ctk.CTkToplevel):
 
     def _resize(self):
         """Window height: the base strip, plus the item form and the speech bubble when they are showing."""
-        height = 74 + (162 if self.form_open else 0) + (60 if self.bubble_open else 0)
+        height = 74 + (162 if self.form_open else 0) + (self.bubble_height if self.bubble_open else 0)
         self.geometry(f"{MINI_WIDTH}x{height}")
 
     def set_muted(self, muted):
@@ -530,10 +531,12 @@ class MiniClock(ctk.CTkToplevel):
         if not self.bubble_open:
             self.bubble.pack(fill="x")
             self.bubble_open = True
-            self._resize()
+        self.bubble.update_idletasks()  # measure the text, then make the window tall enough for it
+        self.bubble_height = int(self.bubble.winfo_reqheight() / self.app.ui_scale()) + 1
+        self._resize()
         if self._hide_id is not None:
             self.after_cancel(self._hide_id)
-        self._hide_id = self.after(SHOW_FOR, self._hide_bubble)
+        self._hide_id = self.after(show_time(line), self._hide_bubble)
 
     def _hide_bubble(self):
         self._hide_id = None
@@ -739,8 +742,8 @@ class Dashboard(ctk.CTk):
             figure = ctk.CTkLabel(card, text=CHARACTER, font=("Segoe UI Emoji", 44), height=64)
             figure.pack(pady=(10, 0))
             figure.bind("<Button-1>", lambda e: self.poke_companion())
-        self.companion_text = ctk.CTkLabel(card, text="I'm here.", font=("Segoe UI", 12), text_color="white",
-                                           wraplength=160, height=80)
+        self.companion_text = ctk.CTkLabel(card, text="I'm here.", font=("Segoe UI", 11), text_color="white",
+                                           wraplength=170, height=130)
         self.companion_text.pack(padx=10)
         row = ctk.CTkFrame(card, fg_color="transparent")
         row.pack(fill="x", padx=10, pady=(2, 10))
@@ -838,7 +841,7 @@ class Dashboard(ctk.CTk):
         self.companion_text.configure(text=line)
         if self._companion_hide_id is not None:
             self.after_cancel(self._companion_hide_id)
-        self._companion_hide_id = self.after(SHOW_FOR, self._companion_rest)
+        self._companion_hide_id = self.after(show_time(line), self._companion_rest)
 
     def _companion_rest(self):
         self._companion_hide_id = None
