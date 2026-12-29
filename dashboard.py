@@ -11,7 +11,7 @@ from tkinter import filedialog, messagebox
 import customtkinter as ctk
 from PIL import Image, ImageDraw, ImageFont, ImageTk
 
-from companion import CHARACTER, SHOW_FOR, Companion
+from companion import CHARACTER, SHOW_FOR, Companion, load_volume, save_volume
 from perch import Perch
 from sheet_sync import parse_price, send_item
 
@@ -459,7 +459,7 @@ class MiniClock(ctk.CTkToplevel):
         self.companion_btn = ctk.CTkButton(top, text="🔊", width=36, height=36, corner_radius=18,
                                            font=("Segoe UI Emoji", 14), command=app.companion_toggle_mute)
         self.companion_btn.place(relx=1.0, x=-146, rely=0.5, anchor="e")
-        self.set_muted(app.companion.muted)
+        self.set_muted(app.companion.muted or app.companion.volume == 0)
 
         # item form: name, site price, expected price -> Google Sheet
         self.form = ctk.CTkFrame(body, fg_color=PANEL, corner_radius=0)
@@ -642,6 +642,7 @@ class Dashboard(ctk.CTk):
         self.clock = ClockModel()
         self.mini = None
         self.companion = Companion()
+        self.companion.volume = load_volume()
         self._companion_hide_id = None
 
         self.create_sidebar()
@@ -734,10 +735,16 @@ class Dashboard(ctk.CTk):
         self.companion_text = ctk.CTkLabel(card, text="I'm here.", font=("Segoe UI", 12), text_color="white",
                                            wraplength=160, height=80)
         self.companion_text.pack(padx=10)
-        self.companion_mute_btn = ctk.CTkButton(card, text="Mute", width=80, height=26, corner_radius=8,
-                                                font=("Segoe UI", 11), fg_color="#1f1f2a",
-                                                hover_color="#2a2a38", command=self.companion_toggle_mute)
-        self.companion_mute_btn.pack(pady=(2, 10))
+        row = ctk.CTkFrame(card, fg_color="transparent")
+        row.pack(fill="x", padx=10, pady=(2, 10))
+        self.volume_icon = ctk.CTkLabel(row, text="🔊", width=20, font=("Segoe UI Emoji", 12))
+        self.volume_icon.pack(side="left")
+        self.volume_bar = ctk.CTkSlider(row, from_=0, to=100, number_of_steps=20, width=120, height=16,
+                                        progress_color="#7c3aed", button_color=ACCENT,
+                                        button_hover_color="#c084fc", command=self.set_companion_volume)
+        self.volume_bar.pack(side="left", fill="x", expand=True, padx=(4, 0))
+        self.volume_bar.set(self.companion.volume)
+        self.show_volume()
 
     def _companion_portrait(self):
         """Iris's front view as a CTkImage, sized for the card. None if the artwork is missing."""
@@ -1676,10 +1683,27 @@ class Dashboard(ctk.CTk):
             self.mini.hide()
 
     def companion_toggle_mute(self):
-        self.companion.muted = not self.companion.muted
-        self.companion_mute_btn.configure(text="Unmute" if self.companion.muted else "Mute")
+        """The speaker button on the mini clock."""
+        if self.companion.volume == 0:  # dragged to silent: the button brings her back
+            self.companion.volume, self.companion.muted = 100, False
+            save_volume(100)
+        else:
+            self.companion.muted = not self.companion.muted
+        self.show_volume()
+
+    def set_companion_volume(self, value):
+        """The volume bar on the dashboard."""
+        self.companion.volume, self.companion.muted = int(round(value)), False
+        save_volume(self.companion.volume)
+        self.show_volume()
+
+    def show_volume(self):
+        """Keeps the bar and the mini clock's speaker button in step."""
+        silent = self.companion.muted or self.companion.volume == 0
+        self.volume_bar.set(0 if self.companion.muted else self.companion.volume)
+        self.volume_icon.configure(text="🔇" if silent else "🔊")
         if self.mini is not None:
-            self.mini.set_muted(self.companion.muted)
+            self.mini.set_muted(silent)
 
     def mini_toggle(self):
         mode = self.clock.active_mode()

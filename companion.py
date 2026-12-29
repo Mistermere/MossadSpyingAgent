@@ -3,6 +3,7 @@
 This module decides what she says and when. The mini clock window shows the line in a speech
 bubble, and speak_text reads it aloud with the built-in Windows voice.
 """
+import os
 import random
 import subprocess
 import sys
@@ -143,12 +144,33 @@ LINES = {  # Iris: pragmatic, unbothered, quietly compassionate, comically unhin
 }
 
 
-def speak_text(text):
+VOLUME_FILE = os.path.join(os.path.expanduser("~"), "tabwise_volume.txt")
+
+
+def load_volume(path=VOLUME_FILE):
+    """The saved speech volume, 0 to 100. Full volume if nothing usable is saved."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            return max(0, min(100, int(f.read().strip())))
+    except (OSError, ValueError):
+        return 100
+
+
+def save_volume(volume, path=VOLUME_FILE):
+    try:
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(str(int(volume)))
+    except OSError:
+        pass  # it just won't be remembered
+
+
+def speak_text(text, volume=100):
     """Reads the line aloud with the Windows speech voice. Silent on other systems or on any error."""
     if sys.platform != "win32":
         return
     script = ("Add-Type -AssemblyName System.Speech; "
               "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
+              f"$s.Volume = {int(volume)}; "
               "$s.Speak([Console]::In.ReadToEnd())")
 
     def run():
@@ -168,6 +190,7 @@ class Companion:
     def __init__(self, now=time.monotonic, rng=random, speak=speak_text):
         self.now, self.rng, self.speak_fn = now, rng, speak
         self.muted = False
+        self.volume = 100  # 0 to 100
         self._last = (None, None)  # (mode, state) seen on the previous update
         self._next = 0.0           # when the next remark may come
 
@@ -203,5 +226,5 @@ class Companion:
         return self.rng.choice(LINES[kind])
 
     def speak(self, line):
-        if line and not self.muted:
-            self.speak_fn(line)
+        if line and not self.muted and self.volume > 0:
+            self.speak_fn(line, self.volume)
