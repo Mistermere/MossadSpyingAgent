@@ -15,12 +15,17 @@ CHANCE = 0.5        # share of due remarks that actually happen
 SHOW_FOR = 7000     # ms a remark stays in its speech bubble
 
 LINES = {  # Iris: pragmatic, unbothered, quietly compassionate, comically unhinged
+# Also: polite on the surface, sharp underneath; sudden bursts of animated enthusiasm; clinical and precise
     "hello": [
         "Oh. You're back. I kept the chair warm. Metaphorically. I don't have a chair.",
         "Morning, afternoon, whatever. Time is a spreadsheet. What are we doing?",
         "I'm Iris. I watch the clock so you don't have to stare at it like it owes you money.",
         "You showed up. That's most of it. The rest is just typing.",
         "No speech. Pick one thing. Start it. I'll handle the dramatics.",
+        "Good to see you. Truly. Your last excuse is on file, should you wish to reuse it.",
+        "Welcome back. Status: you, a chair, no progress yet. We can fix one of those.",
+        "OH. You're here! Okay! I had a whole plan! ...Ahem. Please proceed.",
+        "Hello. I hope you're well. I have also noted the time you arrived.",
     ],
     "poke": [
         "Yes? I was busy doing nothing. Professionally.",
@@ -31,12 +36,21 @@ LINES = {  # Iris: pragmatic, unbothered, quietly compassionate, comically unhin
         "I'm not worried about you. I'm just watching very closely for no reason.",
         "Bad day? Fine. Do a small thing. Small things count.",
         "I could overthink this for you, but I've scheduled that for the raccoons.",
+        "How may I help you? Please be specific. Vague clicking is noted.",
+        "How lovely, a click. That's your fourth idea of work today, is it?",
+        "OOH, attention! Hi! Hello! ...Right. Composure restored.",
+        "Diagnosis: procrastination, early stage. Treatment: go back to it.",
+        "You're very welcome to keep clicking me. The deadline will wait. It won't.",
     ],
     "pause": [
         "Paused. No judgement. A tiny bit of judgement.",
         "Break? Good. Go. I'll guard the numbers with my life.",
         "Stopped the clock. Bold. Time didn't notice, but I did.",
         "Take what you need. The work isn't going anywhere. Sadly.",
+        "A pause. How refreshing. How brave.",
+        "Break logged. Five minutes is five minutes, not forty.",
+        "Ooh, snack time?! Go go go. Bring back nothing, I can't eat.",
+        "By all means, rest. You're allowed. That's not sarcasm, for once.",
     ],
     "start": [
         "Fine. Clock's on. Don't make it weird.",
@@ -45,6 +59,11 @@ LINES = {  # Iris: pragmatic, unbothered, quietly compassionate, comically unhin
         "Timer's running. If you quit now I'll pretend I didn't see it.",
         "Go. I'll be over here, judging quietly.",
         "Right. Hands on the keyboard. Phone face down. Let's see what you've got.",
+        "Commencing session. Variables: one human, one task, several temptations.",
+        "Please, take your time. The timer certainly won't.",
+        "YES! A timer! My favourite thing! ...I mean. Acknowledged.",
+        "Of course you're ready. You've only rearranged your desk twice.",
+        "Objective: one task. Acceptable deviation: none. Good luck.",
     ],
     "tick": [
         "Still going. Not bad.",
@@ -57,6 +76,14 @@ LINES = {  # Iris: pragmatic, unbothered, quietly compassionate, comically unhin
         "Hey. You're doing better than you think. Don't tell anyone I said that.",
         "I swear if you open another tab I will haunt your router.",
         "Breathe in. Breathe out. Now back to it, slowpoke.",
+        "Lovely work. Is that the same paragraph? Lovely.",
+        "Observation: posture deteriorating. Recommendation: sit up.",
+        "You're DOING it! Look at you! Sorry. Professionalism resumed.",
+        "No rush at all. I'm only counting every second individually.",
+        "Hydration check. Please answer with water, not words.",
+        "Fascinating tab you have open. Very work. Much relevant.",
+        "Efficiency appears acceptable. I'm almost suspicious.",
+        "If you're stuck, name the next step. Just one. Precisely.",
     ],
     "done": [
         "Time's up. Good. Now go touch grass, you gremlin.",
@@ -64,6 +91,10 @@ LINES = {  # Iris: pragmatic, unbothered, quietly compassionate, comically unhin
         "Done. Take a break before I start narrating your life.",
         "Timer's done. You survived. Barely. I'm impressed. Don't ask me again.",
         "That's it. Rest now. You earned it, even if you didn't look like you did.",
+        "Session complete. Result: you did the thing. Filed under 'miracles'.",
+        "WE DID IT! Well, you did. I supervised flawlessly.",
+        "Well done. I mean that. Please don't make me repeat it.",
+        "Time elapsed, task addressed, dignity mostly intact.",
     ],
 }
 
