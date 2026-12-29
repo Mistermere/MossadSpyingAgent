@@ -12,6 +12,7 @@ import customtkinter as ctk
 from PIL import Image, ImageDraw, ImageFont, ImageTk
 
 from companion import CHARACTER, SHOW_FOR, Companion
+from perch import Perch
 from sheet_sync import parse_price, send_item
 
 try:
@@ -454,8 +455,8 @@ class MiniClock(ctk.CTkToplevel):
                                       command=self.toggle_form)
         self.form_btn.place(relx=1.0, x=-102, rely=0.5, anchor="e")
 
-        # the companion: tap to mute or unmute her speech
-        self.companion_btn = ctk.CTkButton(top, text=CHARACTER, width=36, height=36, corner_radius=18,
+        # mute or unmute the companion's voice
+        self.companion_btn = ctk.CTkButton(top, text="🔊", width=36, height=36, corner_radius=18,
                                            font=("Segoe UI Emoji", 14), command=app.companion_toggle_mute)
         self.companion_btn.place(relx=1.0, x=-146, rely=0.5, anchor="e")
         self.set_muted(app.companion.muted)
@@ -494,6 +495,13 @@ class MiniClock(ctk.CTkToplevel):
             widget.bind("<ButtonPress-1>", self._start_drag)
             widget.bind("<B1-Motion>", self._drag)
 
+        self.perch = Perch(self, app.ui_scale())  # her, sitting on the top edge
+        self.bind("<Configure>", lambda e: self._follow(), add="+")
+
+    def _follow(self):
+        if self.perch.winfo_viewable():
+            self.perch.place()
+
     def toggle_form(self):
         self.form_open = not self.form_open
         if self.form_open:
@@ -511,7 +519,7 @@ class MiniClock(ctk.CTkToplevel):
         self.geometry(f"{MINI_WIDTH}x{height}")
 
     def set_muted(self, muted):
-        self.companion_btn.configure(text="🤫" if muted else CHARACTER,
+        self.companion_btn.configure(text="🔇" if muted else "🔊",
                                      fg_color="#1f1f2a" if muted else "#2a1a5e")
 
     def say(self, line):
@@ -582,6 +590,8 @@ class MiniClock(ctk.CTkToplevel):
 
     def _drag(self, event):
         self.wm_geometry(f"+{event.x_root - self._dx}+{event.y_root - self._dy}")
+        self.update_idletasks()
+        self._follow()
 
     def set_view(self, mode, text, state):
         view = (mode, text, state)
@@ -597,14 +607,17 @@ class MiniClock(ctk.CTkToplevel):
         if not self._placed:  # first time: top-right corner of the screen
             scale = self.app.ui_scale()
             x = self.winfo_screenwidth() - int(MINI_WIDTH * scale) - 24
-            self.wm_geometry(f"+{x}+40")
+            self.wm_geometry(f"+{x}+{40 + self.perch.height}")  # room for her above
             self._placed = True
         if not self.winfo_viewable():
             self.deiconify()
         self.attributes("-topmost", True)
         self.lift()
+        self.update_idletasks()  # so she reads the window's current position
+        self.perch.show()
 
     def hide(self):
+        self.perch.hide()
         if self.winfo_viewable():
             self.withdraw()
 
