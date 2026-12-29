@@ -11,6 +11,7 @@ from tkinter import filedialog, messagebox
 import customtkinter as ctk
 from PIL import Image, ImageDraw, ImageFont, ImageTk
 
+from companion import CHARACTER, SHOW_FOR, Companion
 from sheet_sync import parse_price, send_item
 
 try:
@@ -43,6 +44,8 @@ NAV_ACTIVE = "#2a1a5e"
 TILE_BG = "#1c1830"
 HOVER_HINT = "Hover over a dot to see details"
 SEG_COLORS = ["#7c3aed", "#a78bfa", "#c084fc", "#8b8ba7", "#ec4899"]
+
+MINI_WIDTH = 340
 
 CREATE_SQL = '''
     CREATE TABLE IF NOT EXISTS app_usage (
@@ -420,7 +423,7 @@ class MiniClock(ctk.CTkToplevel):
         self.overrideredirect(True)
         self.attributes("-topmost", True)
         self.configure(fg_color=HL_BORDER)  # 1px purple edge
-        self.geometry("290x74")  # form starts hidden; the bulb button opens it
+        self.geometry(f"{MINI_WIDTH}x74")  # form starts hidden; the bulb button opens it
         self._dx = self._dy = 0
         self._placed = False
         self._last = None
@@ -451,6 +454,12 @@ class MiniClock(ctk.CTkToplevel):
                                       command=self.toggle_form)
         self.form_btn.place(relx=1.0, x=-102, rely=0.5, anchor="e")
 
+        # the companion: tap to mute or unmute her speech
+        self.companion_btn = ctk.CTkButton(top, text=CHARACTER, width=36, height=36, corner_radius=18,
+                                           font=("Segoe UI Emoji", 14), command=app.companion_toggle_mute)
+        self.companion_btn.place(relx=1.0, x=-146, rely=0.5, anchor="e")
+        self.set_muted(app.companion.muted)
+
         # item form: name, site price, expected price -> Google Sheet
         self.form = ctk.CTkFrame(body, fg_color=PANEL, corner_radius=0)
         self.form_open = False
@@ -473,6 +482,14 @@ class MiniClock(ctk.CTkToplevel):
         self.send_status.pack()
         self._sending = False
 
+        # speech bubble for the companion: hidden until she has something to say
+        self.bubble = ctk.CTkFrame(body, fg_color=BG, corner_radius=0)
+        self.bubble_label = ctk.CTkLabel(self.bubble, text="", font=("Segoe UI", 11), text_color="white",
+                                         anchor="w", justify="left", wraplength=300)
+        self.bubble_label.pack(fill="x", padx=14, pady=8)
+        self.bubble_open = False
+        self._hide_id = None
+
         for widget in (body, top, self.mode_label, self.time_label):  # drag from anywhere that isn't a button
             widget.bind("<ButtonPress-1>", self._start_drag)
             widget.bind("<B1-Motion>", self._drag)
@@ -481,13 +498,38 @@ class MiniClock(ctk.CTkToplevel):
         self.form_open = not self.form_open
         if self.form_open:
             self.form.pack(fill="x")
-            self.geometry("290x236")
             self.form_btn.configure(fg_color="#7c3aed", hover_color="#6d28d9")
         else:
             self.form.pack_forget()
-            self.geometry("290x74")
             self.form_btn.configure(fg_color="#1f1f2a", hover_color="#2a2a38")
             self.focus_set()  # don't keep typing into hidden boxes
+        self._resize()
+
+    def _resize(self):
+        """Window height: the base strip, plus the item form and the speech bubble when they are showing."""
+        height = 74 + (162 if self.form_open else 0) + (60 if self.bubble_open else 0)
+        self.geometry(f"{MINI_WIDTH}x{height}")
+
+    def set_muted(self, muted):
+        self.companion_btn.configure(text="🤫" if muted else CHARACTER,
+                                     fg_color="#1f1f2a" if muted else "#2a1a5e")
+
+    def say(self, line):
+        """Shows one of the companion's lines in the speech bubble for a few seconds."""
+        self.bubble_label.configure(text=line)
+        if not self.bubble_open:
+            self.bubble.pack(fill="x")
+            self.bubble_open = True
+            self._resize()
+        if self._hide_id is not None:
+            self.after_cancel(self._hide_id)
+        self._hide_id = self.after(SHOW_FOR, self._hide_bubble)
+
+    def _hide_bubble(self):
+        self._hide_id = None
+        self.bubble.pack_forget()
+        self.bubble_open = False
+        self._resize()
 
     def focus_entry(self, index):
         """Up/Down arrows move between the boxes, wrapping at the ends."""
@@ -554,7 +596,7 @@ class MiniClock(ctk.CTkToplevel):
     def show(self):
         if not self._placed:  # first time: top-right corner of the screen
             scale = self.app.ui_scale()
-            x = self.winfo_screenwidth() - int(290 * scale) - 24
+            x = self.winfo_screenwidth() - int(MINI_WIDTH * scale) - 24
             self.wm_geometry(f"+{x}+40")
             self._placed = True
         if not self.winfo_viewable():
@@ -586,6 +628,7 @@ class Dashboard(ctk.CTk):
         self.active_tab = "Overview"
         self.clock = ClockModel()
         self.mini = None
+        self.companion = Companion()
 
         self.create_sidebar()
 
@@ -1535,17 +1578,28 @@ class Dashboard(ctk.CTk):
 
     def update_mini(self):
         mode = self.clock.active_mode()
+        if mode == "Timer":
+            state, secs = self.clock.t_state, math.ceil(self.clock.t_remaining() - 1e-9)
+        elif mode == "Stopwatch":
+            state, secs = self.clock.s_state, int(self.clock.s_value())
+        else:
+            state, secs = None, 0
+        line = self.companion.update(mode, state)  # keeps counting while the app is in front too
         if mode and not self.main_window_in_front():
             if self.mini is None:
                 self.mini = MiniClock(self)
-            if mode == "Timer":
-                state, secs = self.clock.t_state, math.ceil(self.clock.t_remaining() - 1e-9)
-            else:
-                state, secs = self.clock.s_state, int(self.clock.s_value())
             self.mini.set_view(mode, fmt_mini(secs), state)
             self.mini.show()
+            if line:
+                self.mini.say(line)
+                self.companion.speak(line)
         elif self.mini is not None:
             self.mini.hide()
+
+    def companion_toggle_mute(self):
+        self.companion.muted = not self.companion.muted
+        if self.mini is not None:
+            self.mini.set_muted(self.companion.muted)
 
     def mini_toggle(self):
         mode = self.clock.active_mode()
