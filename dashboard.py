@@ -629,6 +629,7 @@ class Dashboard(ctk.CTk):
         self.clock = ClockModel()
         self.mini = None
         self.companion = Companion()
+        self._companion_hide_id = None
 
         self.create_sidebar()
 
@@ -695,11 +696,37 @@ class Dashboard(ctk.CTk):
             btn.pack(fill="x", padx=10, pady=2)
             self.nav_buttons[name] = btn
 
+        self.create_companion_card(wrapper)
+
         # Hairline on the right edge of the sidebar
         edge = ctk.CTkFrame(self, width=1, corner_radius=0, fg_color="#1c1c25")
         edge.grid(row=0, column=0, sticky="nse")
         self.edge = edge
 
+
+    def create_companion_card(self, parent):
+        """Her spot on the dashboard, at the bottom of the sidebar so every tab shows it."""
+        card = ctk.CTkFrame(parent, fg_color=TILE_BG, corner_radius=12)
+        card.pack(side="bottom", fill="x", padx=10, pady=12)
+        ctk.CTkLabel(card, text=CHARACTER, font=("Segoe UI Emoji", 44), height=64).pack(pady=(10, 0))
+        self.companion_text = ctk.CTkLabel(card, text="I'm here.", font=("Segoe UI", 12), text_color="white",
+                                           wraplength=160, height=48)
+        self.companion_text.pack(padx=10)
+        self.companion_mute_btn = ctk.CTkButton(card, text="Mute", width=80, height=26, corner_radius=8,
+                                                font=("Segoe UI", 11), fg_color="#1f1f2a",
+                                                hover_color="#2a2a38", command=self.companion_toggle_mute)
+        self.companion_mute_btn.pack(pady=(2, 10))
+
+    def companion_say(self, line):
+        """Shows her line on the dashboard for a few seconds."""
+        self.companion_text.configure(text=line)
+        if self._companion_hide_id is not None:
+            self.after_cancel(self._companion_hide_id)
+        self._companion_hide_id = self.after(SHOW_FOR, self._companion_rest)
+
+    def _companion_rest(self):
+        self._companion_hide_id = None
+        self.companion_text.configure(text="I'm here.")
 
     def create_topbar(self):
         bar = ctk.CTkFrame(self.main, height=46, corner_radius=0, fg_color=BG)
@@ -1585,6 +1612,9 @@ class Dashboard(ctk.CTk):
         else:
             state, secs = None, 0
         line = self.companion.update(mode, state)  # keeps counting while the app is in front too
+        if line:
+            self.companion_say(line)
+            self.companion.speak(line)
         if mode and not self.main_window_in_front():
             if self.mini is None:
                 self.mini = MiniClock(self)
@@ -1592,12 +1622,12 @@ class Dashboard(ctk.CTk):
             self.mini.show()
             if line:
                 self.mini.say(line)
-                self.companion.speak(line)
         elif self.mini is not None:
             self.mini.hide()
 
     def companion_toggle_mute(self):
         self.companion.muted = not self.companion.muted
+        self.companion_mute_btn.configure(text="Unmute" if self.companion.muted else "Mute")
         if self.mini is not None:
             self.mini.set_muted(self.companion.muted)
 
