@@ -14,23 +14,23 @@ INTERVAL = 600      # seconds between possible remarks while a timer or stopwatc
 CHANCE = 0.5        # share of due remarks that actually happen
 SHOW_FOR = 7000     # ms a remark stays in its speech bubble
 
-LINES = {
+LINES = {  # Iris: pragmatic, unbothered, quietly compassionate, comically unhinged
     "start": [
-        "Okay, let's focus.",
-        "Timer's running. You've got this.",
-        "Go on, I'll keep time.",
+        "Fine. Clock's on. Don't make it weird.",
+        "Starting now. I'm not emotionally invested. Mostly.",
+        "Focus time. I have a knife collection and zero patience, so let's go.",
     ],
     "tick": [
-        "Still going. Nice work.",
-        "Quick check: still on the right task?",
-        "Roll your shoulders. You've been at it a while.",
-        "Look how much time has passed.",
-        "Water break?",
+        "Still going. Not bad.",
+        "Are you working or doomscrolling? Be honest. I'll know.",
+        "Drink some water. I'm not asking nicely twice.",
+        "Still here. Still judging. Mostly in a supportive way.",
+        "You've got this. I've seen worse. I've also done worse. Keep going.",
     ],
     "done": [
-        "Time's up. Good work.",
-        "That's the bell. Take a break.",
-        "Done! Time to stop.",
+        "Time's up. Good. Now go touch grass, you gremlin.",
+        "Bell's ringing. Proud of you, don't let it go to your head.",
+        "Done. Take a break before I start narrating your life.",
     ],
 }
 
