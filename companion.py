@@ -19,6 +19,9 @@ LINES = {  # Iris: pragmatic, unbothered, quietly compassionate, comically unhin
         "Fine. Clock's on. Don't make it weird.",
         "Starting now. I'm not emotionally invested. Mostly.",
         "Focus time. I have a knife collection and zero patience, so let's go.",
+        "Timer's running. If you quit now I'll pretend I didn't see it.",
+        "Go. I'll be over here, judging quietly.",
+        "Right. Hands on the keyboard. Phone face down. Let's see what you've got.",
     ],
     "tick": [
         "Still going. Not bad.",
@@ -26,11 +29,18 @@ LINES = {  # Iris: pragmatic, unbothered, quietly compassionate, comically unhin
         "Drink some water. I'm not asking nicely twice.",
         "Still here. Still judging. Mostly in a supportive way.",
         "You've got this. I've seen worse. I've also done worse. Keep going.",
+        "Stretch. Your neck is making a noise I don't like.",
+        "Are you still on the right task? Asking for a friend. The friend is me.",
+        "Hey. You're doing better than you think. Don't tell anyone I said that.",
+        "I swear if you open another tab I will haunt your router.",
+        "Breathe in. Breathe out. Now back to it, slowpoke.",
     ],
     "done": [
         "Time's up. Good. Now go touch grass, you gremlin.",
         "Bell's ringing. Proud of you, don't let it go to your head.",
         "Done. Take a break before I start narrating your life.",
+        "Timer's done. You survived. Barely. I'm impressed. Don't ask me again.",
+        "That's it. Rest now. You earned it, even if you didn't look like you did.",
     ],
 }
 

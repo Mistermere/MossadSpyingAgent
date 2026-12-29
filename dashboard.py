@@ -721,7 +721,11 @@ class Dashboard(ctk.CTk):
         """Her spot on the dashboard, at the bottom of the sidebar so every tab shows it."""
         card = ctk.CTkFrame(parent, fg_color=TILE_BG, corner_radius=12)
         card.pack(side="bottom", fill="x", padx=10, pady=12)
-        ctk.CTkLabel(card, text=CHARACTER, font=("Segoe UI Emoji", 44), height=64).pack(pady=(10, 0))
+        portrait = self._companion_portrait()
+        if portrait is not None:
+            ctk.CTkLabel(card, text="", image=portrait).pack(pady=(10, 0))
+        else:  # artwork missing: fall back to the emoji
+            ctk.CTkLabel(card, text=CHARACTER, font=("Segoe UI Emoji", 44), height=64).pack(pady=(10, 0))
         self.companion_text = ctk.CTkLabel(card, text="I'm here.", font=("Segoe UI", 12), text_color="white",
                                            wraplength=160, height=48)
         self.companion_text.pack(padx=10)
@@ -729,6 +733,16 @@ class Dashboard(ctk.CTk):
                                                 font=("Segoe UI", 11), fg_color="#1f1f2a",
                                                 hover_color="#2a2a38", command=self.companion_toggle_mute)
         self.companion_mute_btn.pack(pady=(2, 10))
+
+    def _companion_portrait(self):
+        """Iris's front view as a CTkImage, sized for the card. None if the artwork is missing."""
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "iris_front_cut.png")
+        try:
+            img = Image.open(path).convert("RGBA")
+        except OSError:
+            return None
+        img.thumbnail((120, 120))
+        return ctk.CTkImage(light_image=img, dark_image=img, size=img.size)
 
     def companion_say(self, line):
         """Shows her line on the dashboard for a few seconds."""
