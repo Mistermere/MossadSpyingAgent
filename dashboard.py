@@ -12,6 +12,8 @@ import customtkinter as ctk
 from PIL import Image, ImageDraw, ImageFont, ImageTk
 
 from companion import CHARACTER, SHOW_FOR, Companion, load_volume, save_volume
+from habits import (REMIND_EVERY, REMIND_FIRST, Distraction, Pomodoro, distracting_site, foreground_title,
+                    mark_recap, recap_due, recap_text)
 from perch import Perch
 from sheet_sync import parse_price, send_item
 
@@ -643,6 +645,10 @@ class Dashboard(ctk.CTk):
         self.mini = None
         self.companion = Companion()
         self.companion.volume = load_volume()
+        self.pomodoro = Pomodoro()
+        self.distraction = Distraction()
+        self._next_reminder = time.monotonic() + REMIND_FIRST
+        self.recap_window = None
         self._companion_hide_id = None
 
         self.create_sidebar()
@@ -679,6 +685,7 @@ class Dashboard(ctk.CTk):
         self.after(30000, self.auto_refresh)
         self.after(200, self.clock_tick)
         self.after(1500, self.greet_companion)
+        self.after(5000, self.habits_tick)
         self.after(1000, self.journal_tick)
 
     # ------------------------------------------------------------------
@@ -763,11 +770,68 @@ class Dashboard(ctk.CTk):
 
     def poke_companion(self):
         """Clicking her gets a remark, on the dashboard and on the mini clock."""
-        line = self.companion.line("poke")
+        self.iris_says(self.companion.line("poke"))
+
+    def iris_says(self, line):
+        """One line everywhere: the dashboard card, the mini clock if it is showing, and aloud."""
         self.companion_say(line)
         if self.mini is not None and self.mini.winfo_viewable():
             self.mini.say(line)
         self.companion.speak(line)
+
+    def habits_tick(self):
+        """Once a second: distraction watch, task reminders and the evening recap."""
+        try:
+            running = "running" in (self.clock.t_state, self.clock.s_state)
+            on_break = self.pomodoro.active and self.pomodoro.on_break
+            site = self.distraction.update(distracting_site(foreground_title()), running and not on_break)
+            if site:
+                self.iris_says(self.companion.line("distract", site=site))
+            if time.monotonic() >= self._next_reminder:
+                self._next_reminder = time.monotonic() + REMIND_EVERY
+                self.remind_task()
+            if recap_due(datetime.now()):
+                self.show_recap()
+        except Exception as error:  # a busy database must not stop the ticking
+            print("habits:", error)
+        self.after(1000, self.habits_tick)
+
+    def remind_task(self):
+        open_tasks = [t for t in get_tasks(datetime.now().strftime('%Y-%m-%d')) if not t["done"]]
+        if open_tasks:
+            task = self.companion.rng.choice(open_tasks)
+            self.iris_says(self.companion.line("remind", task=shorten(task["title"], 40)))
+
+    def show_recap(self):
+        """A small window with the day in a few lines."""
+        now = datetime.now()
+        today = now.strftime('%Y-%m-%d')
+        self.save_journal()  # so text typed a moment ago counts
+        tasks = get_tasks(today)
+        top = next((r for r in get_site_totals(today) if r[1] in BROWSERS), None)
+        text = recap_text(format_time(get_daily_time().get(today, 0)), sum(t["done"] for t in tasks), len(tasks),
+                          (shorten(top[0], 40), format_time(top[2])) if top else None,
+                          bool(get_entry(today).strip()))
+
+        window = ctk.CTkToplevel(self)
+        window.title("Iris: today's recap")
+        window.geometry("420x250")
+        window.configure(fg_color=PANEL)
+        window.attributes("-topmost", True)
+        ctk.CTkLabel(window, text=text, font=("Segoe UI", 14), text_color="white", justify="left",
+                     anchor="w", wraplength=370).pack(fill="both", expand=True, padx=24, pady=(18, 8))
+
+        def write():
+            window.destroy()
+            self.restore_from_mini()
+            self.show_tab("Journal")
+            self.open_journal(now.date())
+
+        ctk.CTkButton(window, text="Open journal", height=34, fg_color="#7c3aed", hover_color="#6d28d9",
+                      command=write).pack(pady=(0, 16))
+        self.recap_window = window
+        mark_recap(today)
+        self.companion.speak("Daily recap. " + text)
 
     def companion_say(self, line):
         """Shows her line on the dashboard for a few seconds."""
@@ -1361,7 +1425,11 @@ class Dashboard(ctk.CTk):
                       command=lambda: self.confirm_delete_task(t)).pack(side="right", padx=10)
 
     def toggle_task(self, task_id, done):
-        set_task_done(task_id, datetime.now().strftime('%Y-%m-%d'), done)
+        today = datetime.now().strftime('%Y-%m-%d')
+        set_task_done(task_id, today, done)
+        if done:
+            all_done = all(t["done"] for t in get_tasks(today))
+            self.iris_says(self.companion.line("all_done" if all_done else "task_done"))
         self.after(10, self.update_tasks)  # redraw after the checkbox finishes its own update
 
     def confirm_delete_task(self, t):
@@ -1430,6 +1498,20 @@ class Dashboard(ctk.CTk):
                                              text_color=SOFT, command=self.clock_reset, state="disabled")
         self.clock_reset_btn.pack(side="left", padx=6)
 
+        ctk.CTkButton(center, text="🍅  Pomodoro 25 / 5", width=272, height=36, corner_radius=10,
+                      font=("Segoe UI", 13), fg_color="#1a1a22", hover_color="#23232d", text_color=SOFT,
+                      command=self.start_pomodoro).pack(pady=(10, 0))
+
+    def start_pomodoro(self):
+        """25 minutes of focus and 5 of break, over and over until Reset."""
+        self.clock_mode.set("Timer")
+        self.clock.t_reset()
+        self.clock.t_toggle(self.pomodoro.start())
+        self.companion.skip_start()
+        self.iris_says(self.companion.line("focus"))
+        self.refresh_clock_view()
+        self.update_mini()
+
     def set_timer_inputs(self, secs):
         h, rem = divmod(secs, 3600)
         self.t_h.set(str(h))
@@ -1455,6 +1537,7 @@ class Dashboard(ctk.CTk):
     def clock_reset(self):
         if self.clock_mode.get() == "Timer":
             self.clock.t_reset()
+            self.pomodoro.stop()
         else:
             self.clock.s_reset()
         self.refresh_clock_view()
@@ -1474,6 +1557,9 @@ class Dashboard(ctk.CTk):
             secs = int(c.s_value())
             status = {"idle": "Ready", "running": "Running", "paused": "Paused"}[state]
             btn = {"idle": "Start", "running": "Pause", "paused": "Resume"}[state]
+
+        if self.clock_mode.get() == "Timer" and self.pomodoro.active and state in ("running", "paused"):
+            status = self.pomodoro.label() + ("  ·  paused" if state == "paused" else "")
 
         if editing != self.clock_editing:  # swap the big readout and the editable boxes
             self.clock_editing = editing
@@ -1628,6 +1714,10 @@ class Dashboard(ctk.CTk):
     def clock_tick(self):
         if self.clock.t_poll():
             self.ring()
+            if self.pomodoro.active:  # straight on to the next block
+                self.clock.t_reset()
+                self.clock.t_toggle(self.pomodoro.advance())
+                self.iris_says(self.companion.line("break" if self.pomodoro.on_break else "focus"))
         if self.active_tab == "Clock":
             self.refresh_clock_view()
         self.update_mini()
@@ -1665,9 +1755,6 @@ class Dashboard(ctk.CTk):
         else:
             state, secs = None, 0
         line = self.companion.update(mode, state)  # keeps counting while the app is in front too
-        if line:
-            self.companion_say(line)
-            self.companion.speak(line)
         minimised = self.state() == "iconic"
         if minimised or (mode and not self.main_window_in_front()):
             if self.mini is None:
@@ -1677,10 +1764,10 @@ class Dashboard(ctk.CTk):
             else:  # nothing running yet: show the timer as it is set, ready to start
                 self.mini.set_view("Timer", fmt_mini(self.read_timer_inputs()), "idle")
             self.mini.show()
-            if line:
-                self.mini.say(line)
         elif self.mini is not None:
             self.mini.hide()
+        if line:
+            self.iris_says(line)
 
     def companion_toggle_mute(self):
         """The speaker button on the mini clock."""

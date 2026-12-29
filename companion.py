@@ -17,6 +17,34 @@ SHOW_FOR = 7000     # ms a remark stays in its speech bubble
 
 LINES = {  # Iris: pragmatic, unbothered, quietly compassionate, comically unhinged
 # Also: polite on the surface, sharp underneath; sudden bursts of animated enthusiasm; clinical and precise
+    "distract": [
+        "{site}. Still. It has been a while. I counted.",
+        "Is {site} the task? No? Fascinating.",
+        "HEY! {site}! Close it! ...Please. When convenient. Now.",
+        "Observation: {site} is winning. Recommendation: fight back.",
+    ],
+    "remind": [
+        "Friendly reminder: \u201c{task}\u201d is still waiting. Very patiently.",
+        "\u201c{task}\u201d. Not done. I'm just saying. Precisely.",
+        "Have you considered doing \u201c{task}\u201d? Wild idea, I know.",
+    ],
+    "task_done": [
+        "YES! One down! Magnificent! ...Noted.",
+        "Task complete. I knew you could. I had doubts, but I knew.",
+        "Ticked. How satisfying. Do another, I'm invested now.",
+    ],
+    "all_done": [
+        "Every task. Done. I'm emotional. Don't look at me.",
+        "Full clear! Who are you and what did you do with yesterday's you?",
+    ],
+    "focus": [
+        "Focus block. Twenty-five minutes. One thing only.",
+        "Break's over. Lovely while it lasted. Back to it.",
+    ],
+    "break": [
+        "Break! Stand up! Five minutes! GO!",
+        "Five minute break. Water, stretch, no doomscrolling.",
+    ],
     "hello": [
         "Oh. You're back. I kept the chair warm. Metaphorically. I don't have a chair.",
         "Morning, afternoon, whatever. Time is a spreadsheet. What are we doing?",
@@ -221,9 +249,14 @@ class Companion:
             return self._pick("tick", CHANCE)
         return None
 
-    def line(self, kind):
-        """A line for a moment outside the clock: "hello" or "poke"."""
-        return self.rng.choice(LINES[kind])
+    def line(self, kind, **words):
+        """A line for a moment outside the clock, such as "hello" or "remind"."""
+        return self.rng.choice(LINES[kind]).format(**words)
+
+    def skip_start(self):
+        """A timer is about to start and something else announces it."""
+        self._last = ("Timer", "running")
+        self._next = self.now() + INTERVAL
 
     def speak(self, line):
         if line and not self.muted and self.volume > 0:
