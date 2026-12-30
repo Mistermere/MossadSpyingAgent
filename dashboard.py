@@ -14,6 +14,7 @@ from PIL import Image, ImageDraw, ImageFont, ImageTk
 from companion import CHARACTER, Companion, load_volume, save_volume, show_time
 from habits import (REMIND_EVERY, REMIND_FIRST, Distraction, Pomodoro, TaskTimer, distracting_site,
                     foreground_title, log_line, mark_recap, recap_due, recap_text, wrote_something)
+from iris_art import FRAME_MS, load_frames
 from perch import Perch
 from sheet_sync import parse_price, send_item
 
@@ -735,15 +736,15 @@ class Dashboard(ctk.CTk):
         """Her spot on the dashboard, at the bottom of the sidebar so every tab shows it."""
         card = ctk.CTkFrame(parent, fg_color=TILE_BG, corner_radius=12)
         card.pack(side="bottom", fill="x", padx=10, pady=12)
-        portrait = self._companion_portrait()
-        if portrait is not None:
-            figure = ctk.CTkLabel(card, text="", image=portrait)
-            figure.pack(pady=(10, 0))
-            figure.bind("<Button-1>", lambda e: self.poke_companion())
-        else:  # artwork missing: fall back to the emoji
+        self.idle_images = [ctk.CTkImage(light_image=f, dark_image=f, size=f.size) for f in load_frames(130)]
+        self.idle_frame = 0
+        if self.idle_images:
+            figure = self.idle_label = ctk.CTkLabel(card, text="", image=self.idle_images[0])
+            self.after(FRAME_MS, self._animate_companion)
+        else:  # no frames: fall back to the emoji
             figure = ctk.CTkLabel(card, text=CHARACTER, font=("Segoe UI Emoji", 44), height=64)
-            figure.pack(pady=(10, 0))
-            figure.bind("<Button-1>", lambda e: self.poke_companion())
+        figure.pack(pady=(10, 0))
+        figure.bind("<Button-1>", lambda e: self.poke_companion())
         self.companion_text = ctk.CTkLabel(card, text="I'm here.", font=("Segoe UI", 11), text_color="white",
                                            wraplength=170, height=130)
         self.companion_text.pack(padx=10)
@@ -758,15 +759,11 @@ class Dashboard(ctk.CTk):
         self.volume_bar.set(self.companion.volume)
         self.show_volume()
 
-    def _companion_portrait(self):
-        """Iris's front view as a CTkImage, sized for the card. None if the artwork is missing."""
-        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "iris_front_cut.png")
-        try:
-            img = Image.open(path).convert("RGBA")
-        except OSError:
-            return None
-        img.thumbnail((120, 120))
-        return ctk.CTkImage(light_image=img, dark_image=img, size=img.size)
+    def _animate_companion(self):
+        if self.idle_label.winfo_viewable():  # no work while the app is minimised
+            self.idle_frame = (self.idle_frame + 1) % len(self.idle_images)
+            self.idle_label.configure(image=self.idle_images[self.idle_frame])
+        self.after(FRAME_MS, self._animate_companion)
 
     def greet_companion(self):
         line = self.companion.line("hello")

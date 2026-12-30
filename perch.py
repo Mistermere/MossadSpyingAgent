@@ -1,17 +1,15 @@
 """The companion sitting on top of the mini clock window.
 
-Iris is drawn from assets/iris_front_cut.png. If that file is missing, a blossom is drawn instead.
+Iris plays her idle animation (see iris_art.py). If the frames are missing, a blossom is drawn instead.
 """
-import os
 import sys
 import tkinter as tk
 
 from PIL import Image, ImageDraw, ImageFont, ImageTk
 
+from iris_art import FRAME_MS, load_frames
+
 KEY = "#010203"  # this colour is see-through on Windows
-
-
-ARTWORK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "iris_front_cut.png")
 
 
 def _blossom():
@@ -27,17 +25,16 @@ def _blossom():
     return art.crop(art.getbbox())
 
 
-def make_sprite(height):
-    """Iris, scaled to the given height in pixels, with her bottom edge at the window's bottom."""
-    try:
-        art = Image.open(ARTWORK).convert("RGBA")
-    except OSError:
-        art = _blossom()
-    art.thumbnail((height * 10, height))  # keep her proportions
-    art.putalpha(art.getchannel("A").point(lambda a: 255 if a > 127 else 0))  # hard edge, no dark fringe
-    flat = Image.new("RGB", art.size, KEY)
-    flat.paste(art, mask=art)
-    return flat
+def make_sprites(height):
+    """Her idle frames at this height, ready for the see-through window. A blossom if there are none."""
+    sprites = []
+    for art in load_frames(height) or [_blossom()]:
+        art.thumbnail((height * 10, height))
+        art.putalpha(art.getchannel("A").point(lambda a: 255 if a > 127 else 0))  # hard edge, no dark fringe
+        flat = Image.new("RGB", art.size, KEY)
+        flat.paste(art, mask=art)
+        sprites.append(flat)
+    return sprites
 
 
 class Perch(tk.Toplevel):
@@ -52,14 +49,23 @@ class Perch(tk.Toplevel):
         self.configure(bg=KEY)
         if sys.platform == "win32":
             self.attributes("-transparentcolor", KEY)
-        sprite = make_sprite(int(90 * scale))
-        self.image = ImageTk.PhotoImage(sprite, master=self)
-        self.width, self.height = sprite.size
+        sprites = make_sprites(int(90 * scale))
+        self.images = [ImageTk.PhotoImage(sprite, master=self) for sprite in sprites]
+        self.width, self.height = sprites[0].size
+        self.frame = 0
         self.inset = int(16 * scale)  # distance from the window's left edge
-        figure = tk.Label(self, image=self.image, bg=KEY, borderwidth=0)
+        figure = self.figure = tk.Label(self, image=self.images[0], bg=KEY, borderwidth=0)
         figure.pack()
         if on_poke:
             figure.bind("<Button-1>", lambda e: on_poke())
+        if len(self.images) > 1:
+            self.after(FRAME_MS, self._animate)
+
+    def _animate(self):
+        if self.winfo_viewable():
+            self.frame = (self.frame + 1) % len(self.images)
+            self.figure.configure(image=self.images[self.frame])
+        self.after(FRAME_MS, self._animate)
 
     def place(self):
         x = self.host.winfo_x() + self.inset
