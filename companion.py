@@ -3,12 +3,16 @@
 This module decides what she says and when. The mini clock window shows the line in a speech
 bubble, and speak_text reads it aloud with the built-in Windows voice.
 """
+import array
+import hashlib
 import os
 import random
 import subprocess
 import sys
+import tempfile
 import threading
 import time
+import wave
 
 CHARACTER = "🌸"    # the glyph on the mini clock
 INTERVAL = 600      # seconds between possible remarks while a timer or stopwatch runs
@@ -333,9 +337,62 @@ def show_time(line):
     return max(SHOW_FOR, len(line) * 70)
 
 
+VOICE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "voice")
+
+
+def clip_path(line):
+    """Where the recording of this line lives. make_voice.py creates these."""
+    return os.path.join(VOICE_DIR, hashlib.sha1(line.encode("utf-8")).hexdigest()[:16] + ".wav")
+
+
+def scaled_clip(path, volume, out):
+    """Writes a copy of a 16-bit WAV at this volume (0 to 100) to out and returns out."""
+    with wave.open(path, "rb") as source:
+        params, frames = source.getparams(), source.readframes(source.getnframes())
+    if params.sampwidth != 2:
+        raise ValueError("not 16-bit")
+    samples = array.array("h", frames)
+    samples = array.array("h", (s * int(volume) // 100 for s in samples))
+    with wave.open(out, "wb") as target:
+        target.setparams(params)
+        target.writeframes(samples.tobytes())
+    return out
+
+
+def play_clip(path, volume):
+    def run():
+        copy = None
+        try:
+            handle, copy = tempfile.mkstemp(suffix=".wav")
+            os.close(handle)
+            try:
+                sound = scaled_clip(path, volume, copy)
+            except (ValueError, wave.Error):  # another format: play it at full volume
+                sound = path
+            # a separate process, so the timer's alarm and her voice don't cut each other off
+            subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command",
+                            "(New-Object System.Media.SoundPlayer $env:IRIS_CLIP).PlaySync()"],
+                           env={**os.environ, "IRIS_CLIP": sound}, timeout=60,
+                           creationflags=subprocess.CREATE_NO_WINDOW)
+        except Exception:
+            pass
+        finally:
+            if copy:
+                try:
+                    os.remove(copy)
+                except OSError:
+                    pass
+
+    threading.Thread(target=run, daemon=True).start()
+
+
 def speak_text(text, volume=100):
-    """Reads the line aloud with the Windows speech voice. Silent on other systems or on any error."""
+    """Says the line: her recording if there is one, otherwise the Windows speech voice.
+    Silent on other systems or on any error."""
     if sys.platform != "win32":
+        return
+    if os.path.exists(clip_path(text)):
+        play_clip(clip_path(text), volume)
         return
     script = ("Add-Type -AssemblyName System.Speech; "
               "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
