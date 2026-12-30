@@ -93,6 +93,37 @@ class Pomodoro:
         return f"{'Break' if self.on_break else 'Focus'}  ·  round {self.round}"
 
 
+LOG_MARK = "\u23f1"  # starts every journal line written by the task timer
+
+
+class TaskTimer:
+    """Times one task at a time."""
+
+    def __init__(self, now=time.monotonic):
+        self.now = now
+        self.task_id, self.title, self.began, self.started_at = None, "", 0.0, None
+
+    def start(self, task_id, title, started_at):
+        """started_at is the wall-clock datetime, for the journal line."""
+        self.task_id, self.title, self.began, self.started_at = task_id, title, self.now(), started_at
+
+    def elapsed(self):
+        return int(self.now() - self.began) if self.task_id is not None else 0
+
+    def clear(self):
+        self.task_id, self.title, self.started_at = None, "", None
+
+
+def log_line(title, started_at, ended_at, spent):
+    """One journal line for a finished stretch of work; spent is text such as "25m"."""
+    return f"{LOG_MARK} {started_at:%H:%M}\u2013{ended_at:%H:%M}  {title}  ({spent})"
+
+
+def wrote_something(entry):
+    """True if the journal entry holds more than the task timer's lines."""
+    return any(l.strip() and not l.startswith(LOG_MARK) for l in entry.splitlines())
+
+
 def recap_due(now, path=RECAP_FILE):
     """True from RECAP_HOUR on, if today's recap has not been shown yet."""
     if now.hour < RECAP_HOUR:

@@ -12,8 +12,8 @@ import customtkinter as ctk
 from PIL import Image, ImageDraw, ImageFont, ImageTk
 
 from companion import CHARACTER, Companion, load_volume, save_volume, show_time
-from habits import (REMIND_EVERY, REMIND_FIRST, Distraction, Pomodoro, distracting_site, foreground_title,
-                    mark_recap, recap_due, recap_text)
+from habits import (REMIND_EVERY, REMIND_FIRST, Distraction, Pomodoro, TaskTimer, distracting_site,
+                    foreground_title, log_line, mark_recap, recap_due, recap_text, wrote_something)
 from perch import Perch
 from sheet_sync import parse_price, send_item
 
@@ -650,6 +650,7 @@ class Dashboard(ctk.CTk):
         self.companion.volume = load_volume()
         self.pomodoro = Pomodoro()
         self.distraction = Distraction()
+        self.task_timer = TaskTimer()
         self._next_reminder = time.monotonic() + REMIND_FIRST
         self.recap_window = None
         self._companion_hide_id = None
@@ -689,6 +690,7 @@ class Dashboard(ctk.CTk):
         self.after(200, self.clock_tick)
         self.after(1500, self.greet_companion)
         self.after(5000, self.habits_tick)
+        self.after(1000, self.task_timer_tick)
         self.after(1000, self.journal_tick)
 
     # ------------------------------------------------------------------
@@ -785,7 +787,8 @@ class Dashboard(ctk.CTk):
     def habits_tick(self):
         """Once a second: distraction watch, task reminders and the evening recap."""
         try:
-            running = "running" in (self.clock.t_state, self.clock.s_state)
+            running = ("running" in (self.clock.t_state, self.clock.s_state)
+                       or self.task_timer.task_id is not None)
             on_break = self.pomodoro.active and self.pomodoro.on_break
             site = self.distraction.update(distracting_site(foreground_title()), running and not on_break)
             if site:
@@ -814,7 +817,7 @@ class Dashboard(ctk.CTk):
         top = next((r for r in get_site_totals(today) if r[1] in BROWSERS), None)
         text = recap_text(format_time(get_daily_time().get(today, 0)), sum(t["done"] for t in tasks), len(tasks),
                           (shorten(top[0], 40), format_time(top[2])) if top else None,
-                          bool(get_entry(today).strip()))
+                          wrote_something(get_entry(today)))
 
         window = ctk.CTkToplevel(self)
         window.title("Iris: today's recap")
@@ -1362,6 +1365,22 @@ class Dashboard(ctk.CTk):
         ctk.CTkButton(add_row, text="+  Add", width=84, height=38, corner_radius=8, font=("Segoe UI", 13, "bold"),
                       fg_color="#7c3aed", hover_color="#6d28d9", command=self.add_task_from_entry).pack(side="left")
 
+        # --- the task being timed ---
+        timer_panel = self.panel(main_frame)
+        timer_panel.pack(fill="x", pady=(0, 14))
+        timer_row = ctk.CTkFrame(timer_panel, fg_color="transparent")
+        timer_row.pack(fill="x", padx=16, pady=12)
+        self.task_timer_name = ctk.CTkLabel(timer_row, text="", font=("Segoe UI", 13), anchor="w")
+        self.task_timer_name.pack(side="left", fill="x", expand=True)
+        self.task_timer_stop = ctk.CTkButton(timer_row, text="\u25a0  Stop & log", width=120, height=34,
+                                             corner_radius=8, font=("Segoe UI", 12, "bold"), fg_color="#7c3aed",
+                                             hover_color="#6d28d9", command=self.stop_task)
+        self.task_timer_stop.pack(side="right")
+        self.task_timer_clock = ctk.CTkLabel(timer_row, text="", font=("Consolas", 20, "bold"),
+                                             text_color=ACCENT)
+        self.task_timer_clock.pack(side="right", padx=16)
+        self.show_task_timer()
+
         # --- the list ---
         self.tasks_scroll = ctk.CTkScrollableFrame(main_frame, fg_color=PANEL, corner_radius=14,
                                                    border_width=1, border_color=BORDER)
@@ -1423,13 +1442,82 @@ class Dashboard(ctk.CTk):
         ctk.CTkLabel(text, text=sub, font=("Segoe UI", 10), text_color=ACCENT if t["streak"] else MUTED,
                      anchor="w", height=16).pack(anchor="w")
 
-        ctk.CTkButton(row, text="✕", width=32, height=32, corner_radius=8, fg_color="transparent",
+        delete_button = ctk.CTkButton(row, text="✕", width=32, height=32, corner_radius=8, fg_color="transparent",
                       hover_color="#2a1520", text_color=MUTED, font=("Segoe UI Symbol", 13),
-                      command=lambda: self.confirm_delete_task(t)).pack(side="right", padx=10)
+                      command=lambda: self.confirm_delete_task(t))
+        delete_button.pack(side="right", padx=10)
+
+        running = self.task_timer.task_id == t["id"]
+        if running or not t["done"]:
+            ctk.CTkButton(row, text="\u25a0  Stop" if running else "\u25b6  Start", width=82, height=32,
+                          corner_radius=8, font=("Segoe UI", 12),
+                          fg_color="#7c3aed" if running else "#1f1f2a",
+                          hover_color="#6d28d9" if running else "#2a2a38",
+                          command=self.stop_task if running else lambda: self.start_task(t)).pack(side="right")
+
+    # --- timing a task ---
+    def start_task(self, t):
+        """Starts timing this task. One that was already running is stopped and logged first."""
+        if self.task_timer.task_id is not None and not self.stop_task():
+            return
+        self.task_timer.start(t["id"], t["title"], datetime.now())
+        self.iris_says(self.companion.line("start"))
+        self.show_task_timer()
+        self.update_tasks()
+
+    def stop_task(self, redraw=True):
+        """Logs the timed task into the journal. False if the journal could not be written."""
+        timer = self.task_timer
+        if timer.task_id is None:
+            return True
+        line = log_line(timer.title, timer.started_at, datetime.now(), format_time(timer.elapsed()))
+        if not self.add_to_journal(timer.started_at.date(), line):
+            self.task_timer_name.configure(text="Journal is busy. Press Stop again.")
+            return False
+        timer.clear()
+        if redraw:
+            self.show_task_timer()
+            self.update_tasks()
+        return True
+
+    def add_to_journal(self, day, line):
+        """Adds a line to that day's entry without losing text still being typed."""
+        if day == self.journal_day and not self.save_journal():
+            return False
+        try:
+            body = get_entry(day.isoformat()).rstrip()
+            save_entry(day.isoformat(), f"{body}\n{line}" if body else line)
+        except sqlite3.OperationalError:
+            return False
+        if day == self.journal_day:
+            self.load_journal(day)
+        return True
+
+    def show_task_timer(self):
+        running = self.task_timer.task_id is not None
+        self.task_timer_name.configure(
+            text=shorten(self.task_timer.title, 60) if running
+            else "Press \u25b6 Start on a task to time it. The time goes into your journal.",
+            text_color="white" if running else MUTED)
+        self.task_timer_stop.configure(state="normal" if running else "disabled")
+        self.show_task_clock()
+
+    def show_task_clock(self):
+        seconds = self.task_timer.elapsed()
+        self.task_timer_clock.configure(
+            text=f"{seconds // 3600}:{seconds % 3600 // 60:02d}:{seconds % 60:02d}")
+
+    def task_timer_tick(self):
+        if self.task_timer.task_id is not None:
+            self.show_task_clock()
+        self.after(1000, self.task_timer_tick)
 
     def toggle_task(self, task_id, done):
         today = datetime.now().strftime('%Y-%m-%d')
         set_task_done(task_id, today, done)
+        if done and self.task_timer.task_id == task_id:
+            self.stop_task(redraw=False)
+            self.show_task_timer()
         if done:
             all_done = all(t["done"] for t in get_tasks(today))
             self.iris_says(self.companion.line("all_done" if all_done else "task_done"))
@@ -1438,6 +1526,10 @@ class Dashboard(ctk.CTk):
     def confirm_delete_task(self, t):
         extra = "\nIts streak history will be removed too." if t["repeat"] else ""
         if messagebox.askyesno("Delete task", f"Delete \u201c{shorten(t['title'], 60)}\u201d?{extra}"):
+            if self.task_timer.task_id == t["id"]:
+                self.stop_task(redraw=False)
+                self.task_timer.clear()
+                self.show_task_timer()
             delete_task(t["id"])
             self.update_tasks()
 
@@ -1711,6 +1803,9 @@ class Dashboard(ctk.CTk):
     def on_close(self):
         if not self.save_journal() and not messagebox.askyesno(
                 "Journal not saved", "Your last journal changes could not be saved. Close anyway?"):
+            return
+        if not self.stop_task(redraw=False) and not messagebox.askyesno(
+                "Task time not saved", "The running task could not be logged. Close anyway?"):
             return
         self.destroy()
 
