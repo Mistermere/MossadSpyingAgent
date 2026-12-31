@@ -6,12 +6,15 @@ import threading
 import time
 from datetime import datetime, timedelta
 from itertools import accumulate
+import tkinter as tk
 from tkinter import filedialog, messagebox
 
 import customtkinter as ctk
 from PIL import Image, ImageDraw, ImageFont, ImageTk
 
 from companion import CHARACTER, Companion, load_volume, save_volume, show_time
+from closer import (TabCloser, enabled as closing_enabled, move_mouse, on_site, press_close_tab,
+                    set_enabled as set_closing, tab_bar_point)
 from goals import KINDS, MAX_MINUTES, MODES, parse_minutes, progress, site_seconds
 from habits import (REMIND_EVERY, REMIND_FIRST, Distraction, Pomodoro, TaskTimer, distracting_site,
                     foreground_title, log_line, mark_recap, recap_due, recap_text, wrote_something)
@@ -698,6 +701,9 @@ class Dashboard(ctk.CTk):
         self.pomodoro = Pomodoro()
         self.distraction = Distraction()
         self.task_timer = TaskTimer()
+        self.closer = TabCloser()
+        self.close_window = None
+        self._stretch = ("", 0.0)  # front window title and since when
         self._next_reminder = time.monotonic() + REMIND_FIRST
         self.recap_window = None
         self._companion_hide_id = None
@@ -841,6 +847,7 @@ class Dashboard(ctk.CTk):
             if time.monotonic() >= self._next_reminder:
                 self._next_reminder = time.monotonic() + REMIND_EVERY
                 self.remind_task()
+            self.watch_limits(foreground_title())
             if recap_due(datetime.now()):
                 self.show_recap()
         except Exception as error:  # a busy database must not stop the ticking
@@ -1444,7 +1451,11 @@ class Dashboard(ctk.CTk):
     def build_goals_tab(self):
         main_frame = ctk.CTkFrame(self.tab_goals, fg_color="transparent")
         main_frame.pack(fill="both", expand=True, padx=30, pady=26)
-        self.page_header(main_frame, "Goals", "Give your day a budget. Progress starts again each morning.")
+        right = self.page_header(main_frame, "Goals", "Give your day a budget. Progress starts again each morning.")
+        self.close_tabs = ctk.BooleanVar(value=closing_enabled())
+        ctk.CTkSwitch(right, text="Close the tab at a website limit", variable=self.close_tabs,
+                      progress_color="#7c3aed", font=("Segoe UI", 12), text_color=SOFT,
+                      command=lambda: set_closing(self.close_tabs.get())).pack(side="right")
 
         add_panel = self.panel(main_frame)
         add_panel.pack(fill="x", pady=(0, 14))
@@ -1598,6 +1609,80 @@ class Dashboard(ctk.CTk):
         if messagebox.askyesno("Delete goal", f"Delete the goal \"{goal['name']}\"?"):
             delete_goal(goal["id"])
             self.update_goals()
+
+    # --- closing the tab at a limit ---
+    def over_limit_site(self, title):
+        """The name of the "At most" website goal that the front tab has used up, or None."""
+        if title != self._stretch[0]:
+            self._stretch = (title, time.monotonic())
+        if not closing_enabled():
+            return None
+        goals = [g for g in get_goals()
+                 if g["kind"] == "Website" and g["mode"] == "At most" and on_site(title, g["name"])]
+        if not goals:
+            return None
+        rows = get_site_totals(datetime.now().strftime('%Y-%m-%d'))
+        current = time.monotonic() - self._stretch[1]  # the tracker saves this only after you leave
+        for goal in goals:
+            if site_seconds(rows, goal["name"], BROWSERS) + current >= goal["minutes"] * 60:
+                return goal["name"]
+        return None
+
+    def watch_limits(self, title):
+        site = self.over_limit_site(title)
+        action = self.closer.update(site is not None)
+        if action == "warn":
+            self.iris_says(self.companion.line("closing", site=site))
+            self.show_close_warning()
+        elif action == "cancel":
+            self.hide_close_warning()
+        elif action == "close":
+            self.hide_close_warning()
+            self.drag_and_close(site)
+        if self.close_window is not None:
+            self.close_label.configure(text=f"Closing this tab in {self.closer.seconds_left()}s")
+
+    def show_close_warning(self):
+        """A small strip on top of the screen. Borderless, so the browser keeps the keyboard."""
+        window = tk.Toplevel(self)
+        window.overrideredirect(True)
+        window.attributes("-topmost", True)
+        window.configure(bg=PANEL)
+        self.close_label = tk.Label(window, bg=PANEL, fg="white", font=("Segoe UI", 12), padx=16, pady=10)
+        self.close_label.pack(side="left")
+
+        def later():
+            self.closer.snooze()
+            self.hide_close_warning()
+
+        tk.Button(window, text="5 more minutes", command=later, bg="#7c3aed", fg="white", relief="flat",
+                  padx=10).pack(side="left", padx=(0, 12))
+        window.update_idletasks()
+        window.geometry(f"+{(window.winfo_screenwidth() - window.winfo_reqwidth()) // 2}+60")
+        self.close_window = window
+
+    def hide_close_warning(self):
+        if self.close_window is not None:
+            self.close_window.destroy()
+            self.close_window = None
+
+    def drag_and_close(self, site):
+        """Glides the mouse up to the tab bar, then closes the tab if it is still in front."""
+        points = tab_bar_point()
+        steps = 30
+
+        def glide(step):
+            if points and step <= steps:
+                (x0, y0), (x1, y1) = points
+                t = step / steps
+                t = t * t * (3 - 2 * t)  # ease in and out
+                move_mouse(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t)
+                self.after(20, glide, step + 1)
+            elif on_site(foreground_title(), site):  # never close anything else
+                press_close_tab()
+                self.iris_says(self.companion.line("closed"))
+
+        glide(1)
 
     def add_task_from_entry(self):
         title = self.task_entry.get().strip()

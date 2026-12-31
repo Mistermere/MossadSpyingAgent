@@ -76,6 +76,14 @@ LINES = {  # Iris: pragmatic, unbothered, quietly compassionate, comically unhin
         "Break! Stand up! Five minutes! GO!",
         "Five minute break. Water, stretch, no doomscrolling.",
     ],
+    "closing": [
+        "Time's up on {site}. I'm closing it. Say your goodbyes.",
+        "You set the limit. I'm merely enforcing it. With enthusiasm.",
+    ],
+    "closed": [
+        "Closed. You're welcome.",
+        "Tab removed. Clinically. No survivors.",
+    ],
     "hello": [
         "Oh. You're back. I kept the chair warm. Metaphorically. I don't have a chair.",
         "Morning, afternoon, whatever. Time is a spreadsheet. What are we doing?",
