@@ -15,7 +15,7 @@ from PIL import Image, ImageDraw, ImageFont, ImageTk
 from companion import CHARACTER, Companion, load_volume, save_volume, show_time
 from closer import (TabCloser, enabled as closing_enabled, move_mouse, on_site, press_close_tab,
                     set_enabled as set_closing, tab_bar_point)
-from goals import KINDS, MAX_MINUTES, MODES, parse_minutes, progress, site_seconds
+from goals import MAX_MINUTES, MODES, effort, parse_minutes, progress
 from habits import (REMIND_EVERY, REMIND_FIRST, Distraction, Pomodoro, TaskTimer, distracting_site,
                     foreground_title, log_line, mark_recap, recap_due, recap_text, wrote_something)
 from iris_art import FRAME_MS, load_frames
@@ -87,7 +87,13 @@ TASK_TIME_SQL = '''
 GOAL_LOG_SQL = '''
     CREATE TABLE IF NOT EXISTS goal_log (goal_id INTEGER, day TEXT, minutes INTEGER)
 '''
-SCHEMA = (CREATE_SQL, TASKS_SQL, TASK_LOG_SQL, JOURNAL_SQL, GOALS_SQL, TASK_TIME_SQL, GOAL_LOG_SQL)
+GOAL_SOURCES_SQL = '''
+    CREATE TABLE IF NOT EXISTS goal_sources (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, goal_id INTEGER, kind TEXT, value TEXT, task_id INTEGER
+    )
+'''
+SCHEMA = (CREATE_SQL, TASKS_SQL, TASK_LOG_SQL, JOURNAL_SQL, GOALS_SQL, TASK_TIME_SQL, GOAL_LOG_SQL,
+          GOAL_SOURCES_SQL)
 
 
 # --- DATABASE FUNCTIONS ---
@@ -234,37 +240,65 @@ def get_entries(limit=60):
 
 
 # --- FORMATTING HELPERS ---
+def migrate_goals():
+    """Goals from the first version tracked one thing each. It becomes the goal's first source."""
+    old = run_query("SELECT id, kind, name, task_id FROM goals WHERE kind != 'Goal'")
+    for goal_id, kind, name, task_id in old:
+        if kind == "Task":
+            name = name.rsplit("  (#", 1)[0]
+        if kind in ("Website", "Task"):
+            add_goal_source(goal_id, kind, name, task_id)
+        db_write("UPDATE goals SET kind = 'Goal', name = ? WHERE id = ?", (name, goal_id))
+
+
 def get_goals():
-    rows = run_query("SELECT id, kind, name, task_id, minutes, mode FROM goals ORDER BY id")
-    return [dict(zip(("id", "kind", "name", "task_id", "minutes", "mode"), r)) for r in rows]
+    """minutes is the daily target or limit; 0 means none, just keep count."""
+    migrate_goals()
+    goals = [dict(zip(("id", "name", "minutes", "mode"), r))
+             for r in run_query("SELECT id, name, minutes, mode FROM goals ORDER BY id")]
+    for goal in goals:
+        rows = run_query("SELECT id, kind, value, task_id FROM goal_sources WHERE goal_id = ? ORDER BY id",
+                         (goal["id"],))
+        goal["sources"] = [dict(zip(("id", "kind", "value", "task_id"), r)) for r in rows]
+    return goals
 
 
-def add_goal(kind, name, task_id, minutes, mode):
-    return db_write("INSERT INTO goals (kind, name, task_id, minutes, mode) VALUES (?, ?, ?, ?, ?)",
-                    (kind, name, task_id, minutes, mode))
+def add_goal(name, minutes, mode):
+    return db_write("INSERT INTO goals (kind, name, minutes, mode) VALUES ('Goal', ?, ?, ?)", (name, minutes, mode))
+
+
+def add_goal_source(goal_id, kind, value, task_id=None):
+    return db_write("INSERT INTO goal_sources (goal_id, kind, value, task_id) VALUES (?, ?, ?, ?)",
+                    (goal_id, kind, value, task_id))
+
+
+def delete_goal_source(source_id):
+    db_write("DELETE FROM goal_sources WHERE id = ?", (source_id,))
 
 
 def delete_goal(goal_id):
+    db_write("DELETE FROM goal_sources WHERE goal_id = ?", (goal_id,))
     db_write("DELETE FROM goal_log WHERE goal_id = ?", (goal_id,))
     db_write("DELETE FROM goals WHERE id = ?", (goal_id,))
+
+
+def get_effort_rows():
+    """Every day's browser pages and task time, for adding up goals."""
+    pages = run_query("SELECT substr(start_time, 1, 10), window_title, MAX(app_name), SUM(duration_seconds) "
+                      "FROM app_usage GROUP BY 1, 2")
+    return pages, run_query("SELECT day, task_id, seconds FROM task_time")
 
 
 def add_task_time(task_id, day, seconds):
     db_write("INSERT INTO task_time (task_id, day, seconds) VALUES (?, ?, ?)", (task_id, day, seconds))
 
 
-def get_task_time(task_id, day):
-    return run_query("SELECT COALESCE(SUM(seconds), 0) FROM task_time WHERE task_id = ? AND day = ?",
-                     (task_id, day))[0][0]
-
-
 def add_goal_minutes(goal_id, day, minutes):
     db_write("INSERT INTO goal_log (goal_id, day, minutes) VALUES (?, ?, ?)", (goal_id, day, minutes))
 
 
-def get_goal_minutes(goal_id, day):
-    return run_query("SELECT COALESCE(SUM(minutes), 0) FROM goal_log WHERE goal_id = ? AND day = ?",
-                     (goal_id, day))[0][0]
+def get_goal_log(goal_id):
+    return run_query("SELECT day, minutes FROM goal_log WHERE goal_id = ?", (goal_id,))
 
 
 def format_time(seconds):
@@ -1451,7 +1485,7 @@ class Dashboard(ctk.CTk):
     def build_goals_tab(self):
         main_frame = ctk.CTkFrame(self.tab_goals, fg_color="transparent")
         main_frame.pack(fill="both", expand=True, padx=30, pady=26)
-        right = self.page_header(main_frame, "Goals", "Give your day a budget. Progress starts again each morning.")
+        right = self.page_header(main_frame, "Goals", "Link websites and tasks to a goal and see what you put in.")
         self.close_tabs = ctk.BooleanVar(value=closing_enabled())
         ctk.CTkSwitch(right, text="Close the tab at a website limit", variable=self.close_tabs,
                       progress_color="#7c3aed", font=("Segoe UI", 12), text_color=SOFT,
@@ -1459,154 +1493,166 @@ class Dashboard(ctk.CTk):
 
         add_panel = self.panel(main_frame)
         add_panel.pack(fill="x", pady=(0, 14))
-        top = ctk.CTkFrame(add_panel, fg_color="transparent")
-        top.pack(fill="x", padx=16, pady=(14, 8))
-        self.goal_kind = ctk.StringVar(value=KINDS[0])
-        ctk.CTkSegmentedButton(top, values=list(KINDS), variable=self.goal_kind, selected_color="#7c3aed",
-                               selected_hover_color="#6d28d9",
-                               command=lambda _=None: self.show_goal_input()).pack(side="left")
-        self.goal_mode = ctk.StringVar(value=MODES[0])
-        ctk.CTkSegmentedButton(top, values=list(MODES), variable=self.goal_mode, selected_color="#7c3aed",
-                               selected_hover_color="#6d28d9").pack(side="right")
-
-        bottom = ctk.CTkFrame(add_panel, fg_color="transparent")
-        bottom.pack(fill="x", padx=16, pady=(0, 6))
-        ctk.CTkButton(bottom, text="+  Add goal", width=110, height=38, corner_radius=8,
+        row = ctk.CTkFrame(add_panel, fg_color="transparent")
+        row.pack(fill="x", padx=16, pady=(14, 6))
+        ctk.CTkButton(row, text="+  Add goal", width=110, height=38, corner_radius=8,
                       font=("Segoe UI", 13, "bold"), fg_color="#7c3aed", hover_color="#6d28d9",
                       command=self.add_goal_from_form).pack(side="right")
-        ctk.CTkLabel(bottom, text="minutes", text_color=MUTED, font=("Segoe UI", 12)).pack(side="right", padx=(6, 12))
-        self.goal_minutes = ctk.CTkEntry(bottom, width=70, height=38, corner_radius=8, fg_color=BG,
-                                         border_color=BORDER, text_color="white", placeholder_text="60")
+        ctk.CTkLabel(row, text="min a day", text_color=MUTED, font=("Segoe UI", 12)).pack(side="right", padx=(6, 12))
+        self.goal_minutes = ctk.CTkEntry(row, width=80, height=38, corner_radius=8, fg_color=BG,
+                                         border_color=BORDER, text_color="white", placeholder_text="optional")
         self.goal_minutes.pack(side="right")
-        holder = ctk.CTkFrame(bottom, fg_color="transparent", height=38)
-        holder.pack(side="left", fill="x", expand=True, padx=(0, 12))
-        self.goal_name = ctk.CTkEntry(holder, height=38, corner_radius=8, fg_color=BG, border_color=BORDER,
-                                      text_color="white", font=("Segoe UI", 13))
-        self.goal_task = ctk.CTkOptionMenu(holder, height=38, corner_radius=8, fg_color=BG,
-                                           button_color="#7c3aed", button_hover_color="#6d28d9", values=[""])
+        self.goal_mode = ctk.StringVar(value=MODES[0])
+        ctk.CTkSegmentedButton(row, values=list(MODES), variable=self.goal_mode, selected_color="#7c3aed",
+                               selected_hover_color="#6d28d9").pack(side="right", padx=10)
+        self.goal_name = ctk.CTkEntry(row, height=38, corner_radius=8, fg_color=BG, border_color=BORDER,
+                                      text_color="white", font=("Segoe UI", 13),
+                                      placeholder_text="Your goal, e.g. Learn French")
+        self.goal_name.pack(side="left", fill="x", expand=True)
+        self.goal_name.bind("<Return>", lambda e: self.add_goal_from_form())
         self.goal_message = ctk.CTkLabel(add_panel, text="", text_color=RED, font=("Segoe UI", 11), height=16)
         self.goal_message.pack(anchor="w", padx=16, pady=(0, 8))
 
         self.goals_scroll = ctk.CTkScrollableFrame(main_frame, fg_color=PANEL, corner_radius=14,
                                                    border_width=1, border_color=BORDER)
         self.goals_scroll.pack(fill="both", expand=True)
-        self.goal_rows, self.goal_tasks = [], {}
-        self.show_goal_input()
-
-    def show_goal_input(self):
-        """A task goal picks from the task list; the others take a typed name."""
-        kind = self.goal_kind.get()
-        self.goal_name.pack_forget()
-        self.goal_task.pack_forget()
-        if kind == "Task":
-            self.goal_task.pack(fill="x")
-        else:
-            self.goal_name.configure(placeholder_text="Website, e.g. YouTube" if kind == "Website"
-                                     else "What is it? e.g. Reading")
-            self.goal_name.pack(fill="x")
+        self.goal_rows = []
 
     def add_goal_from_form(self):
-        kind, task_id = self.goal_kind.get(), None
-        minutes = parse_minutes(self.goal_minutes.get())
-        if kind == "Task":
-            name = self.goal_task.get()
-            task_id = self.goal_tasks.get(name)
+        name, typed = self.goal_name.get().strip(), self.goal_minutes.get().strip()
+        minutes = parse_minutes(typed) if typed else 0
+        if not name:
+            self.goal_message.configure(text="Give the goal a name.")
+        elif minutes is None:
+            self.goal_message.configure(text=f"Minutes must be a number from 1 to {MAX_MINUTES}, or empty.")
         else:
-            name = self.goal_name.get().strip()
-        if minutes is None:
-            problem = f"Type the minutes as a number from 1 to {MAX_MINUTES}."
-        elif not name or (kind == "Task" and task_id is None):
-            problem = "Add a task first." if kind == "Task" else "Give the goal a name."
-        else:
-            problem = ""
-        self.goal_message.configure(text=problem)
-        if problem:
-            return
-        add_goal(kind, name, task_id, minutes, self.goal_mode.get())
-        self.goal_name.delete(0, "end")
-        self.goal_minutes.delete(0, "end")
-        self.update_goals()
+            self.goal_message.configure(text="")
+            add_goal(name, minutes, self.goal_mode.get())
+            self.goal_name.delete(0, "end")
+            self.goal_minutes.delete(0, "end")
+            self.update_goals()
 
     def update_goals(self):
-        tasks = get_tasks(datetime.now().strftime('%Y-%m-%d'))
-        self.goal_tasks = {f"{shorten(t['title'], 50)}  (#{t['id']})": t["id"] for t in tasks}
-        names = list(self.goal_tasks) or ["No tasks yet"]
-        self.goal_task.configure(values=names)
-        if self.goal_task.get() not in names:
-            self.goal_task.set(names[0])
-
         for widget in self.goals_scroll.winfo_children():
             widget.destroy()
         self.goal_rows = []
         goals = get_goals()
         if not goals:
-            ctk.CTkLabel(self.goals_scroll, text="No goals yet. Add one above.", font=("Segoe UI", 14),
-                         text_color=MUTED).pack(pady=24)
+            ctk.CTkLabel(self.goals_scroll, text="No goals yet. Add one above, then link websites and tasks to it.",
+                         font=("Segoe UI", 14), text_color=MUTED).pack(pady=24)
+        tasks = get_tasks(datetime.now().strftime('%Y-%m-%d'))
         for goal in goals:
-            self.build_goal_row(goal)
+            self.build_goal_card(goal, tasks)
         self.refresh_goal_progress()
 
-    def build_goal_row(self, goal):
-        row = ctk.CTkFrame(self.goals_scroll, fg_color="#101016", corner_radius=10, border_width=1,
-                           border_color=BORDER)
-        row.pack(fill="x", padx=8, pady=4)
-        top = ctk.CTkFrame(row, fg_color="transparent")
-        top.pack(fill="x", padx=14, pady=(10, 4))
+    def build_goal_card(self, goal, tasks):
+        card = ctk.CTkFrame(self.goals_scroll, fg_color="#101016", corner_radius=10, border_width=1,
+                            border_color=BORDER)
+        card.pack(fill="x", padx=8, pady=6)
+        top = ctk.CTkFrame(card, fg_color="transparent")
+        top.pack(fill="x", padx=14, pady=(10, 2))
         ctk.CTkButton(top, text="✕", width=32, height=28, fg_color="transparent", hover_color="#2a1a22",
                       text_color=MUTED, command=lambda: self.confirm_delete_goal(goal)).pack(side="right")
-        if goal["kind"] == "Custom":
-            entry = ctk.CTkEntry(top, width=60, height=28, fg_color=BG, border_color=BORDER, text_color="white",
-                                 placeholder_text="min")
-
-            def log(_event=None):
-                minutes = parse_minutes(entry.get())
-                if minutes is None:
-                    self.goal_message.configure(text="Type the minutes you did as a number.")
-                    return
-                self.goal_message.configure(text="")
-                add_goal_minutes(goal["id"], datetime.now().strftime('%Y-%m-%d'), minutes)
-                entry.delete(0, "end")
-                self.refresh_goal_progress()
-
-            entry.bind("<Return>", log)
-            ctk.CTkButton(top, text="+ Log", width=60, height=28, fg_color="#1f1f2a", hover_color="#2a2a38",
-                          command=log).pack(side="right", padx=(6, 8))
-            entry.pack(side="right")
         status = ctk.CTkLabel(top, text="", font=("Segoe UI", 12), text_color=SOFT)
         status.pack(side="right", padx=12)
-        ctk.CTkLabel(top, text=shorten(goal["name"], 45), font=("Segoe UI", 14), text_color="white",
+        ctk.CTkLabel(top, text=shorten(goal["name"], 45), font=("Segoe UI", 17, "bold"), text_color="white",
                      anchor="w").pack(side="left")
-        detail = ctk.CTkLabel(row, text="", font=("Segoe UI", 10), text_color=MUTED, anchor="w", height=16)
+        detail = ctk.CTkLabel(card, text="", font=("Segoe UI", 12), text_color=SOFT, anchor="w")
         detail.pack(fill="x", padx=14)
-        bar = ctk.CTkProgressBar(row, height=8, fg_color=TRACK, progress_color=ACCENT)
-        bar.pack(fill="x", padx=14, pady=(4, 12))
-        self.goal_rows.append((goal, status, detail, bar))
+        bar = None
+        if goal["minutes"]:
+            bar = ctk.CTkProgressBar(card, height=8, fg_color=TRACK, progress_color=ACCENT)
+            bar.pack(fill="x", padx=14, pady=(2, 6))
 
-    def goal_seconds(self, goal, day, site_rows):
-        """Time spent on this goal today."""
-        if goal["kind"] == "Website":
-            return site_seconds(site_rows, goal["name"], BROWSERS)
-        if goal["kind"] == "Task":
-            timer = self.task_timer
-            running = (timer.task_id == goal["task_id"] and timer.started_at.date().isoformat() == day)
-            return get_task_time(goal["task_id"], day) + (timer.elapsed() if running else 0)
-        return get_goal_minutes(goal["id"], day) * 60
+        times = {}
+        for source in goal["sources"]:
+            line = ctk.CTkFrame(card, fg_color="transparent")
+            line.pack(fill="x", padx=14)
+            ctk.CTkButton(line, text="✕", width=24, height=22, fg_color="transparent", hover_color="#2a1a22",
+                          text_color=MUTED,
+                          command=lambda i=source["id"]: self.remove_goal_source(i)).pack(side="right")
+            times[source["id"]] = ctk.CTkLabel(line, text="", font=("Segoe UI", 12), text_color=SOFT)
+            times[source["id"]].pack(side="right", padx=8)
+            ctk.CTkLabel(line, text=f"{source['kind']}  ·  {shorten(source['value'], 60)}", font=("Segoe UI", 12),
+                         text_color="white", anchor="w", height=22).pack(side="left")
+
+        add = ctk.CTkFrame(card, fg_color="transparent")
+        add.pack(fill="x", padx=14, pady=(8, 12))
+
+        def entry(width, hint):
+            return ctk.CTkEntry(add, width=width, height=28, fg_color=BG, border_color=BORDER,
+                                text_color="white", placeholder_text=hint)
+
+        def button(text, command):
+            ctk.CTkButton(add, text=text, width=64, height=28, fg_color="#1f1f2a", hover_color="#2a2a38",
+                          command=command).pack(side="left", padx=(4, 14))
+
+        site = entry(130, "website")
+        site.pack(side="left")
+        site.bind("<Return>", lambda e: self.link_website(goal["id"], site.get()))
+        button("+ Site", lambda: self.link_website(goal["id"], site.get()))
+        choices = {f"{shorten(t['title'], 30)}  (#{t['id']})": t for t in tasks}
+        if choices:
+            menu = ctk.CTkOptionMenu(add, width=170, height=28, values=list(choices), fg_color=BG,
+                                     button_color="#7c3aed", button_hover_color="#6d28d9")
+            menu.pack(side="left")
+            button("+ Task", lambda: self.link_task(goal["id"], choices[menu.get()]))
+        minutes = entry(56, "min")
+        minutes.pack(side="left")
+        minutes.bind("<Return>", lambda e: self.log_goal_minutes(goal["id"], minutes.get()))
+        button("+ Log", lambda: self.log_goal_minutes(goal["id"], minutes.get()))
+        self.goal_rows.append((goal, status, detail, bar, times))
+
+    def link_website(self, goal_id, name):
+        if name.strip():
+            add_goal_source(goal_id, "Website", name.strip())
+            self.update_goals()
+
+    def link_task(self, goal_id, task):
+        add_goal_source(goal_id, "Task", task["title"], task["id"])
+        self.update_goals()
+
+    def remove_goal_source(self, source_id):
+        delete_goal_source(source_id)
+        self.update_goals()
+
+    def log_goal_minutes(self, goal_id, text):
+        minutes = parse_minutes(text)
+        if minutes is None:
+            self.goal_message.configure(text="Type the minutes you did as a number.")
+            return
+        self.goal_message.configure(text="")
+        add_goal_minutes(goal_id, datetime.now().strftime('%Y-%m-%d'), minutes)
+        self.update_goals()
+
+    def goal_effort(self, goal, pages, task_rows):
+        """Today, the last 7 days and all time, including a task being timed right now."""
+        today = datetime.now().date()
+        timer = self.task_timer
+        if timer.task_id is not None:
+            task_rows = task_rows + [(timer.started_at.date().isoformat(), timer.task_id, timer.elapsed())]
+        return effort(pages, task_rows, get_goal_log(goal["id"]), goal["sources"], BROWSERS,
+                      today.isoformat(), (today - timedelta(days=6)).isoformat())
 
     def refresh_goal_progress(self):
-        day = datetime.now().strftime('%Y-%m-%d')
-        site_rows = get_site_totals(day)
-        for goal, status, detail, bar in self.goal_rows:
-            seconds = self.goal_seconds(goal, day, site_rows)
-            share, text, mood = progress(seconds, goal["minutes"], goal["mode"])
+        pages, task_rows = get_effort_rows()
+        for goal, status, detail, bar, times in self.goal_rows:
+            total = self.goal_effort(goal, pages, task_rows)
+            detail.configure(text=f"Today {format_time(total['today'])}   ·   Last 7 days "
+                                  f"{format_time(total['week'])}   ·   All time {format_time(total['total'])}")
+            for source_id, label in times.items():
+                label.configure(text=format_time(total["by_source"][source_id]))
+            if not goal["minutes"]:
+                status.configure(text="")
+                continue
+            share, text, mood = progress(total["today"], goal["minutes"], goal["mode"])
             color = {"good": GREEN, "bad": RED}.get(mood)
             status.configure(text=text, text_color=color or SOFT)
-            detail.configure(text=f"{goal['kind']}  ·  {format_time(seconds)} of {goal['mode'].lower()} "
-                                  f"{format_time(goal['minutes'] * 60)}")
             bar.configure(progress_color=color or ACCENT)
             bar.set(share)
 
     def confirm_delete_goal(self, goal):
-        if messagebox.askyesno("Delete goal", f"Delete the goal \"{goal['name']}\"?"):
+        if messagebox.askyesno("Delete goal", f"Delete the goal \"{goal['name']}\"? Its logged minutes go too."):
             delete_goal(goal["id"])
             self.update_goals()
 
@@ -1617,15 +1663,15 @@ class Dashboard(ctk.CTk):
             self._stretch = (title, time.monotonic())
         if not closing_enabled():
             return None
-        goals = [g for g in get_goals()
-                 if g["kind"] == "Website" and g["mode"] == "At most" and on_site(title, g["name"])]
-        if not goals:
+        hits = [(g, s["value"]) for g in get_goals() if g["mode"] == "At most" and g["minutes"]
+                for s in g["sources"] if s["kind"] == "Website" and on_site(title, s["value"])]
+        if not hits:
             return None
-        rows = get_site_totals(datetime.now().strftime('%Y-%m-%d'))
+        pages, task_rows = get_effort_rows()
         current = time.monotonic() - self._stretch[1]  # the tracker saves this only after you leave
-        for goal in goals:
-            if site_seconds(rows, goal["name"], BROWSERS) + current >= goal["minutes"] * 60:
-                return goal["name"]
+        for goal, site in hits:
+            if self.goal_effort(goal, pages, task_rows)["today"] + current >= goal["minutes"] * 60:
+                return site
         return None
 
     def watch_limits(self, title):
