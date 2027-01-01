@@ -1,7 +1,7 @@
 """The companion: a small character that keeps the floating timer company and sometimes speaks.
 
 This module decides what she says and when. The mini clock window shows the line in a speech
-bubble, and speak_text reads it aloud with the built-in Windows voice.
+bubble, and speak_text plays her recording of it if there is one.
 """
 import array
 import hashlib
@@ -395,27 +395,10 @@ def play_clip(path, volume):
 
 
 def speak_text(text, volume=100):
-    """Says the line: her recording if there is one, otherwise the Windows speech voice.
-    Silent on other systems or on any error."""
-    if sys.platform != "win32":
-        return
-    if os.path.exists(clip_path(text)):
+    """Plays her recording of the line. A line without one is shown but not spoken.
+    Silent on other systems."""
+    if sys.platform == "win32" and os.path.exists(clip_path(text)):
         play_clip(clip_path(text), volume)
-        return
-    script = ("Add-Type -AssemblyName System.Speech; "
-              "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
-              f"$s.Volume = {int(volume)}; "
-              "$s.Speak([Console]::In.ReadToEnd())")
-
-    def run():
-        try:  # the text goes in on stdin, so no quoting problems
-            subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
-                           input=text, text=True, timeout=60,
-                           creationflags=subprocess.CREATE_NO_WINDOW)
-        except Exception:
-            pass
-
-    threading.Thread(target=run, daemon=True).start()
 
 
 class Companion:
