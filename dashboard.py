@@ -771,6 +771,12 @@ class Dashboard(ctk.CTk):
         self.geometry("1180x760")
         self.minsize(1000, 700)
         self.configure(fg_color=BG)
+        icon = os.path.join(os.path.dirname(os.path.abspath(__file__)), "icon.ico")
+        if os.path.exists(icon):
+            try:
+                self.iconbitmap(icon)  # or the window shows the UI library's own icon
+            except tk.TclError:  # the icon is only decoration
+                pass
 
         self.grid_columnconfigure(1, weight=1)
         self.grid_rowconfigure(0, weight=1)
