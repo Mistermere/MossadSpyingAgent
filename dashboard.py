@@ -728,6 +728,7 @@ class Dashboard(ctk.CTk):
         self.daily_data = {}
         self.segments = []
         self.active_tab = "Overview"
+        self._drawn = {}  # what each list was last built from
         self.clock = ClockModel()
         self.mini = None
         self.companion = Companion()
@@ -951,6 +952,13 @@ class Dashboard(ctk.CTk):
 
         ctk.CTkFrame(self.main, height=1, corner_radius=0, fg_color="#1c1c25").grid(row=1, column=0, sticky="ew")
 
+    def changed(self, name, data):
+        """True if this list has to be rebuilt. Creating its widgets is slow, so only do it for new data."""
+        if self._drawn.get(name) == data:
+            return False
+        self._drawn[name] = data
+        return True
+
     def show_tab(self, tab_name):
         if self.active_tab == "Journal":
             self.save_journal()  # don't lose the last words when leaving
@@ -967,24 +975,30 @@ class Dashboard(ctk.CTk):
 
         if tab_name == "Overview":
             self.tab_overview.grid(row=0, column=0, sticky="nsew")
+            self.update_idletasks()  # show the tab first, then fill it
             self.update_overview()
         elif tab_name == "Activity":
             self.tab_activity.grid(row=0, column=0, sticky="nsew")
+            self.update_idletasks()  # show the tab first, then fill it
             self.update_activity()
         elif tab_name == "Websites":
             self.tab_websites.grid(row=0, column=0, sticky="nsew")
+            self.update_idletasks()  # show the tab first, then fill it
             self.update_websites()
         elif tab_name == "Tasks":
             self.tab_tasks.grid(row=0, column=0, sticky="nsew")
+            self.update_idletasks()  # show the tab first, then fill it
             self.update_tasks()
         elif tab_name == "Goals":
             self.tab_goals.grid(row=0, column=0, sticky="nsew")
+            self.update_idletasks()  # show the tab first, then fill it
             self.update_goals()
         elif tab_name == "Clock":
             self.tab_clock.grid(row=0, column=0, sticky="nsew")
             self.refresh_clock_view()
         elif tab_name == "Journal":
             self.tab_journal.grid(row=0, column=0, sticky="nsew")
+            self.update_idletasks()  # show the tab first, then fill it
             self.update_journal()
 
         for name, btn in self.nav_buttons.items():
@@ -1191,6 +1205,9 @@ class Dashboard(ctk.CTk):
         self.draw_dots()
 
         # --- time by website ---
+        if not self.changed("overview", (today_s, sites)):
+            self.draw_segments()
+            return
         for widget in self.list_items_frame.winfo_children():
             widget.destroy()
 
@@ -1374,25 +1391,22 @@ class Dashboard(ctk.CTk):
         self.on_date_change("Today")
 
     def on_date_change(self, choice):
+        query_date = datetime.now().strftime('%Y-%m-%d') if choice == "Today" else choice
+        activities = [(title, app, format_time_short(secs)) for title, app, secs in get_activity_for_date(query_date)]
+        if not self.changed("activity", (query_date, activities)):
+            return
         for widget in self.activity_scroll.winfo_children():
             widget.destroy()
-        self.update_idletasks()
-
-        query_date = datetime.now().strftime('%Y-%m-%d') if choice == "Today" else choice
-        activities = get_activity_for_date(query_date)
 
         if not activities:
             ctk.CTkLabel(self.activity_scroll, text=f"No activity tracked on {choice}.",
                          font=("Segoe UI", 14), text_color=MUTED).pack(pady=20)
             return
 
-        def draw_rows():
-            for index, (title, app, duration) in enumerate(activities):
-                self.build_list_row(self.activity_scroll, index, title, app, format_time_short(duration))
-                if index % 5 == 0:
-                    self.update_idletasks()
-
-        self.after(10, draw_rows)
+        for index, (title, app, time_text) in enumerate(activities):
+            self.build_list_row(self.activity_scroll, index, title, app, time_text)
+            if index % 5 == 0:
+                self.update_idletasks()
 
     # ==========================================
     # TAB 3: WEBSITES
@@ -1409,24 +1423,21 @@ class Dashboard(ctk.CTk):
         self.websites_scroll.pack(fill="both", expand=True)
 
     def update_websites(self):
+        apps = [(title, app, format_time(secs)) for title, app, secs in get_all_apps()]
+        if not self.changed("websites", apps):
+            return
         for widget in self.websites_scroll.winfo_children():
             widget.destroy()
-        self.update_idletasks()
 
-        apps = get_all_apps()
         if not apps:
             ctk.CTkLabel(self.websites_scroll, text="No websites tracked yet.",
                          font=("Segoe UI", 14), text_color=MUTED).pack(pady=20)
             return
 
-        def draw_rows():
-            for index, (title, app, total_seconds) in enumerate(apps):
-                self.build_list_row(self.websites_scroll, index, title, app,
-                                    format_time(total_seconds), highlight=index <= 2)
-                if index % 5 == 0:
-                    self.update_idletasks()
-
-        self.after(10, draw_rows)
+        for index, (title, app, time_text) in enumerate(apps):
+            self.build_list_row(self.websites_scroll, index, title, app, time_text, highlight=index <= 2)
+            if index % 5 == 0:
+                self.update_idletasks()
 
     # ==========================================
     # TAB 4: DAILY TASKS
@@ -1533,14 +1544,17 @@ class Dashboard(ctk.CTk):
             self.update_goals()
 
     def update_goals(self):
+        goals = get_goals()
+        tasks = get_tasks(datetime.now().strftime('%Y-%m-%d'))
+        if not self.changed("goals", (goals, [(t["id"], t["title"]) for t in tasks])):
+            self.refresh_goal_progress()
+            return
         for widget in self.goals_scroll.winfo_children():
             widget.destroy()
         self.goal_rows = []
-        goals = get_goals()
         if not goals:
             ctk.CTkLabel(self.goals_scroll, text="No goals yet. Add one above, then link websites and tasks to it.",
                          font=("Segoe UI", 14), text_color=MUTED).pack(pady=24)
-        tasks = get_tasks(datetime.now().strftime('%Y-%m-%d'))
         for goal in goals:
             self.build_goal_card(goal, tasks)
         self.refresh_goal_progress()
@@ -1623,6 +1637,7 @@ class Dashboard(ctk.CTk):
             return
         self.goal_message.configure(text="")
         add_goal_minutes(goal_id, datetime.now().strftime('%Y-%m-%d'), minutes)
+        self._drawn.pop("goals", None)  # rebuild, which empties the box
         self.update_goals()
 
     def goal_effort(self, goal, pages, task_rows):
@@ -1742,6 +1757,8 @@ class Dashboard(ctk.CTk):
         today = datetime.now().strftime('%Y-%m-%d')
         self.tasks_date = today
         tasks = get_tasks(today)
+        if not self.changed("tasks", (today, tasks, self.task_timer.task_id)):
+            return
 
         for widget in self.tasks_scroll.winfo_children():
             widget.destroy()
