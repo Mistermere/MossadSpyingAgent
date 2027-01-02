@@ -239,6 +239,57 @@ def get_entries(limit=60):
     return run_query("SELECT day, body FROM journal ORDER BY day DESC LIMIT ?", (limit,))
 
 
+# --- DELETING DATA ---
+DELETE_CHOICES = (("usage", "Website history and tracked time"),
+                  ("journal", "Journal entries"),
+                  ("history", "Check-offs, streaks and logged minutes"),
+                  ("tasks", "Tasks themselves (always all of them)"),
+                  ("goals", "Goals themselves (always all of them)"))
+DELETE_RANGES = ("Everything", "Today only", "Older than 30 days")
+
+
+def delete_data(parts, when, today):
+    """Deletes the chosen kinds of data. `when` limits the dated kinds; today is a date.
+    All or nothing: if the database is busy, nothing is removed."""
+    if when == "Today only":
+        test, args = " = ?", (today.isoformat(),)
+    elif when == "Older than 30 days":
+        test, args = " < ?", ((today - timedelta(days=30)).isoformat(),)
+    else:
+        test, args = None, ()
+
+    conn = sqlite3.connect(DB_PATH)
+    try:
+        for stmt in SCHEMA:
+            conn.execute(stmt)
+        with conn:  # one transaction
+            def clear(table, column="day"):
+                where = f" WHERE {column}{test}" if test else ""
+                conn.execute(f"DELETE FROM {table}{where}", args)
+
+            if "usage" in parts:
+                clear("app_usage", "substr(start_time, 1, 10)")
+            if "journal" in parts:
+                clear("journal")
+            if "history" in parts:
+                # a one-time task finished on an earlier day is only hidden by its check-off,
+                # so it goes too instead of coming back as unfinished
+                conn.execute("DELETE FROM tasks WHERE repeat_daily = 0 AND id IN (SELECT task_id FROM task_log "
+                             "WHERE day < ?" + (f" AND day{test}" if test else "") + ")",
+                             (today.isoformat(),) + args)
+                for table in ("task_log", "task_time", "goal_log"):
+                    clear(table)
+            if "tasks" in parts:
+                for table in ("tasks", "task_log", "task_time"):
+                    conn.execute(f"DELETE FROM {table}")
+                conn.execute("DELETE FROM goal_sources WHERE kind = 'Task'")
+            if "goals" in parts:
+                for table in ("goals", "goal_sources", "goal_log"):
+                    conn.execute(f"DELETE FROM {table}")
+    finally:
+        conn.close()
+
+
 # --- FORMATTING HELPERS ---
 def migrate_goals():
     """Goals from the first version tracked one thing each. It becomes the goal's first source."""
@@ -741,6 +792,7 @@ class Dashboard(ctk.CTk):
         self._stretch = ("", 0.0)  # front window title and since when
         self._next_reminder = time.monotonic() + REMIND_FIRST
         self.recap_window = None
+        self.delete_window = None
         self._companion_hide_id = None
 
         self.create_sidebar()
@@ -949,6 +1001,9 @@ class Dashboard(ctk.CTk):
         self.crumb = ctk.CTkLabel(bar, text="Overview", font=("Segoe UI", 12, "bold"), text_color="white")
         self.crumb.pack(side="left")
         ctk.CTkLabel(bar, text="Perseverence", font=("Segoe UI", 12, "bold"), text_color="white").pack(side="right", padx=28)
+        ctk.CTkButton(bar, text="Delete data", width=96, height=28, corner_radius=8, font=("Segoe UI", 12),
+                      fg_color="transparent", hover_color="#2a1520", border_width=1, border_color=BORDER,
+                      text_color=MUTED, command=self.open_delete_window).pack(side="right")
 
         ctk.CTkFrame(self.main, height=1, corner_radius=0, fg_color="#1c1c25").grid(row=1, column=0, sticky="ew")
 
@@ -957,6 +1012,63 @@ class Dashboard(ctk.CTk):
         if self._drawn.get(name) == data:
             return False
         self._drawn[name] = data
+        return True
+
+    # --- deleting data ---
+    def open_delete_window(self):
+        if self.delete_window is not None and self.delete_window.winfo_exists():
+            self.delete_window.lift()
+            return
+        window = self.delete_window = ctk.CTkToplevel(self)
+        window.title("Delete data")
+        window.geometry("420x390")
+        window.configure(fg_color=PANEL)
+        window.attributes("-topmost", True)
+
+        ctk.CTkLabel(window, text="What should be deleted?", font=("Segoe UI", 16, "bold"),
+                     text_color="white", anchor="w").pack(fill="x", padx=24, pady=(18, 8))
+        checks = {}
+        for key, label in DELETE_CHOICES:
+            checks[key] = ctk.BooleanVar(value=False)  # nothing ticked until you tick it
+            ctk.CTkCheckBox(window, text=label, variable=checks[key], font=("Segoe UI", 13), text_color=SOFT,
+                            fg_color="#7c3aed", hover_color="#6d28d9").pack(anchor="w", padx=24, pady=5)
+        when = ctk.StringVar(value=DELETE_RANGES[0])
+        ctk.CTkOptionMenu(window, values=list(DELETE_RANGES), variable=when, height=32, fg_color=BG,
+                          button_color="#7c3aed", button_hover_color="#6d28d9").pack(anchor="w", padx=24, pady=(12, 4))
+        message = ctk.CTkLabel(window, text="", font=("Segoe UI", 12), text_color=RED)
+        message.pack()
+
+        def go():
+            parts = [key for key, var in checks.items() if var.get()]
+            if not parts:
+                message.configure(text="Tick at least one thing.")
+                return
+            names = "\n".join(f"\u2022 {label}" for key, label in DELETE_CHOICES if key in parts)
+            if not messagebox.askyesno("Delete data", f"Delete ({when.get().lower()}):\n\n{names}\n\n"
+                                       "This cannot be undone.", icon="warning", default="no", parent=window):
+                return
+            if self.erase(parts, when.get()):
+                window.destroy()
+            else:
+                message.configure(text="The database is busy. Nothing was deleted, try again.")
+
+        ctk.CTkButton(window, text="Delete", height=36, fg_color="#b91c1c", hover_color="#991b1b",
+                      command=go).pack(pady=(4, 16))
+
+    def erase(self, parts, when):
+        """Deletes, then redraws. False if nothing could be deleted."""
+        if not self.save_journal():  # or the open entry would be written back afterwards
+            return False
+        try:
+            delete_data(parts, when, datetime.now().date())
+        except sqlite3.OperationalError as error:
+            print("delete:", error)
+            return False
+        if "tasks" in parts:
+            self.task_timer.clear()  # its task is gone, so there is nothing to log
+            self.show_task_timer()
+        self.load_journal(self.journal_day)
+        self.show_tab(self.active_tab)
         return True
 
     def show_tab(self, tab_name):
