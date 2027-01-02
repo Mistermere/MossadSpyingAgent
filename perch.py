@@ -1,15 +1,17 @@
 """The companion sitting on top of the mini clock window.
 
-Iris plays her idle animation (see iris_art.py). If the frames are missing, a blossom is drawn instead.
+Iris sits on the edge, playing her idle animation (see iris_art.py). Without the sitting frames she
+stands there, and without any frames a blossom is drawn instead.
 """
 import sys
 import tkinter as tk
 
 from PIL import Image, ImageDraw, ImageFont, ImageTk
 
-from iris_art import FRAME_MS, load_frames
+from iris_art import FRAME_MS, load_frames, load_sitting
 
 KEY = "#010203"  # this colour is see-through on Windows
+SEAT = 0.13      # how far her legs hang below the edge when sitting, as a share of her standing height
 
 
 def _blossom():
@@ -25,11 +27,10 @@ def _blossom():
     return art.crop(art.getbbox())
 
 
-def make_sprites(height):
-    """Her idle frames at this height, ready for the see-through window. A blossom if there are none."""
+def make_sprites(frames):
+    """These frames made ready for the see-through window."""
     sprites = []
-    for art in load_frames(height) or [_blossom()]:
-        art.thumbnail((height * 10, height))
+    for art in frames:
         art.putalpha(art.getchannel("A").point(lambda a: 255 if a > 127 else 0))  # hard edge, no dark fringe
         flat = Image.new("RGB", art.size, KEY)
         flat.paste(art, mask=art)
@@ -49,7 +50,10 @@ class Perch(tk.Toplevel):
         self.configure(bg=KEY)
         if sys.platform == "win32":
             self.attributes("-transparentcolor", KEY)
-        sprites = make_sprites(int(90 * scale))
+        tall = int(90 * scale)
+        sitting = load_sitting(tall)
+        sprites = make_sprites(sitting or load_frames(tall) or [_blossom().resize((tall, tall))])
+        self.overlap = int(SEAT * tall) if sitting else 2  # how far she covers the host's top edge
         self.images = [ImageTk.PhotoImage(sprite, master=self) for sprite in sprites]
         self.width, self.height = sprites[0].size
         self.frame = 0
@@ -69,7 +73,7 @@ class Perch(tk.Toplevel):
 
     def place(self):
         x = self.host.winfo_x() + self.inset
-        y = max(0, self.host.winfo_y() - self.height + 2)
+        y = max(0, self.host.winfo_y() - self.height + self.overlap)
         self.geometry(f"{self.width}x{self.height}+{x}+{y}")
 
     def show(self):
