@@ -75,9 +75,9 @@ def bounds(turn, sit):
     return low, high
 
 
-# one fixed camera that fits her in every frame: from the front, or a little from the side when sitting
+# one fixed front camera that fits her in every frame, looking slightly down at her when sitting
 front = Euler((math.radians(90), 0, 0))
-angle = Euler((math.radians(84), 0, math.radians(28))) if SIT else front
+angle = Euler((math.radians(84), 0, math.radians(0))) if SIT else front
 turn = angle.to_matrix()
 low, high = bounds(turn, SIT)
 width, height = (high.x - low.x) * 1.06, (high.y - low.y) * 1.03
